@@ -323,6 +323,7 @@ impl Service {
                 .or(h.mgmt_port)
                 .unwrap_or(DEFAULT_MGMT_PORT),
             can_wake: !online && !h.mac.is_empty(),
+            auto_wake_off: false,
             // This client has no per-host clipboard flag; see `ConsoleCmd::SetClipboard`.
             clipboard_sync: false,
             keep_addr: h.keep_addr,
@@ -471,8 +472,9 @@ impl Service {
             // Nothing to do: no status client (Resume badges stay off), no clipboard, no prompt
             // here, no title is endable or installable (`to_model`), the profile picker is off
             // (`ConsoleOptions::profiles`) so nothing is hidden, the PS5's card offers no Keep
-            // address row, and no row is `local`.
+            // address row, no row is `local`, and a request for access runs until the host answers.
             ConsoleCmd::RefreshRunning { .. }
+            | ConsoleCmd::CancelPair { .. }
             | ConsoleCmd::SetClipboard { .. }
             | ConsoleCmd::PromptAnswer { .. }
             | ConsoleCmd::EndGame { .. }
@@ -1281,6 +1283,7 @@ fn discovered_row(d: &DiscoveredHost) -> HostRow {
         online: true,
         mgmt_port: d.mgmt_port.unwrap_or(DEFAULT_MGMT_PORT),
         can_wake: false,
+        auto_wake_off: false,
         clipboard_sync: false,
         keep_addr: false,
         last_used: None,
