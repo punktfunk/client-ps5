@@ -339,7 +339,7 @@ mod gpu {
         /// Submits Skia's work, ending in `SHADER_READ_ONLY` on the queue the presenter uses.
         pub(super) fn flush(&mut self, dev: &GpuDevice) {
             let _q = dev.vkd.queue_lock.guard();
-            self.context.flush_surface_with_texture_state(
+            let _ = self.context.flush_surface_with_texture_state(
                 &mut self.surface,
                 &gpu::FlushInfo::default(),
                 Some(&skvk::mutable_texture_states::new_vulkan(

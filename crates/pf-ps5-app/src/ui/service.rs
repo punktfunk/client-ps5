@@ -124,6 +124,8 @@ pub(crate) struct Service {
     /// Covers as they arrive, encoded — see [`spawn_art`].
     art: Option<ArtReceiver>,
     pair: Option<Receiver<PairOutcome>>,
+    /// The waiting `RequestAccess` and the flag a `CancelPair` under its key sets.
+    pair_cancel: Option<(RequestKey, Arc<AtomicBool>)>,
     /// Set for the wake worker to see; taking it is how a cancel or a second wake stops it.
     wake_cancel: Option<Arc<AtomicBool>>,
     /// The console's input test is up: the menu loop feeds it the pads instead of menu moves.
@@ -156,6 +158,7 @@ impl Service {
             games: None,
             art: None,
             pair: None,
+            pair_cancel: None,
             wake_cancel: None,
             pad_test: false,
         }
@@ -323,6 +326,8 @@ impl Service {
                 .or(h.mgmt_port)
                 .unwrap_or(DEFAULT_MGMT_PORT),
             can_wake: !online && !h.mac.is_empty(),
+            // OK on a sleeping host wakes it only while Auto-wake is on.
+            auto_wake_off: !self.store.with(|s| s.settings.auto_wake),
             // This client has no per-host clipboard flag; see `ConsoleCmd::SetClipboard`.
             clipboard_sync: false,
             keep_addr: h.keep_addr,
@@ -374,8 +379,9 @@ impl Service {
                 NativeClient::pair(addr, port, (&id.0, &id.1), &pin, &device_name, budget::HOST_WAIT)
                     .map_err(|e| crate::core::errors::pair_message(&e))
             }),
-            // The host parks this console until its operator approves it, held to the advertised
-            // fingerprint. Never streams. The console offers a request only for a row with one.
+            // The host parks this console until its operator approves it or a `CancelPair` under
+            // `req` withdraws it, held to the advertised fingerprint. Never streams. The console
+            // offers a request only for a row with one.
             ConsoleCmd::RequestAccess {
                 addr,
                 port,
@@ -384,14 +390,31 @@ impl Service {
                 req,
             } => {
                 let pin = shared::parse_fp(&fp_hex);
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.pair_cancel = Some((req.clone(), cancel.clone()));
                 self.start_pair(addr, port, req, move |addr, port, id| {
                     let Some(pin) = pin else {
                         let e = PunktfunkError::InvalidArg("fingerprint");
                         return Err(crate::core::errors::access_message(&e));
                     };
-                    NativeClient::request_access(addr, port, (&id.0, &id.1), pin, &device_name, budget::HOST_WAIT, None)
-                        .map_err(|e| crate::core::errors::access_message(&e))
+                    NativeClient::request_access(
+                        addr,
+                        port,
+                        (&id.0, &id.1),
+                        pin,
+                        &device_name,
+                        budget::HOST_WAIT,
+                        Some(cancel),
+                    )
+                    .map_err(|e| crate::core::errors::access_message(&e))
                 });
+            }
+            // The Pair screen closed as it sent this, so the failure the withdrawal ends in
+            // lands on no screen.
+            ConsoleCmd::CancelPair { req } => {
+                if let Some((_, cancel)) = self.pair_cancel.take_if(|(r, _)| *r == req) {
+                    cancel.store(true, Ordering::SeqCst);
+                }
             }
             ConsoleCmd::SendLogs {
                 addr,
@@ -1281,6 +1304,7 @@ fn discovered_row(d: &DiscoveredHost) -> HostRow {
         online: true,
         mgmt_port: d.mgmt_port.unwrap_or(DEFAULT_MGMT_PORT),
         can_wake: false,
+        auto_wake_off: false,
         clipboard_sync: false,
         keep_addr: false,
         last_used: None,
