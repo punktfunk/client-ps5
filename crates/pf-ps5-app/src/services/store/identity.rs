@@ -16,10 +16,11 @@ pub fn load_or_create_identity() -> Result<(String, String)> {
     identity_in(&super::app_dir(), P256)
 }
 
+static PQ: OnceLock<(String, String)> = OnceLock::new();
+
 /// The ML-DSA-87 identity, made once beside [`load_or_create_identity`]'s and kept the same way.
 /// Read once a process: a success is cached, a failure is tried again on the next call.
 pub fn load_or_create_pq_identity() -> Result<&'static (String, String)> {
-    static PQ: OnceLock<(String, String)> = OnceLock::new();
     if let Some(pq) = PQ.get() {
         return Ok(pq);
     }
@@ -32,6 +33,12 @@ pub fn pq_identity() -> Option<&'static (String, String)> {
     load_or_create_pq_identity()
         .inspect_err(|e| tracing::warn!(error = %format!("{e:#}"), "ML-DSA-87 identity unavailable"))
         .ok()
+}
+
+/// The ML-DSA-87 identity if this process already holds it. Never reads or makes the files, so a
+/// menu-thread caller doesn't stall after a failed load.
+pub fn pq_identity_loaded() -> Option<&'static (String, String)> {
+    PQ.get()
 }
 
 /// An identity's certificate file, key file, and how a missing pair is made.

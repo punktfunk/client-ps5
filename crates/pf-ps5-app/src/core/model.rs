@@ -13,6 +13,8 @@ pub struct ConnectTarget {
     pub fingerprint: [u8; 32],
     /// The host's ML-DSA-87 pin as the record holds it; a dial that changes it updates this.
     pub pq: Option<punktfunk_core::client::PqPin>,
+    /// A saved, paired record names the host, so a pin the dial brings back has a place to go.
+    pub saved: bool,
     /// Library entry id to launch, or `None` for desktop.
     pub launch: Option<String>,
     /// The host profile to play as; `None` lets the host choose.

@@ -1091,8 +1091,8 @@ fn probe_identity(dir: &Path) -> Result<(String, String)> {
     }
     let (cert, key) =
         punktfunk_core::quic::endpoint::generate_identity().map_err(|e| anyhow!("generate identity: {e}"))?;
-    std::fs::write(&cert_path, &cert)?;
-    std::fs::write(&key_path, &key)?;
+    std::fs::write(&cert_path, &cert).with_context(|| format!("write {}", cert_path.display()))?;
+    std::fs::write(&key_path, &key).with_context(|| format!("write {}", key_path.display()))?;
     Ok((cert, key))
 }
 

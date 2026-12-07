@@ -123,6 +123,7 @@ pub(super) fn spawn(
                     identity,
                     pin: Some(target.fingerprint),
                     pq: target.pq,
+                    offer_pq: target.saved,
                     launch: target.launch,
                     profile: target.profile,
                     timeout: crate::services::budget::CONNECT,
@@ -217,6 +218,7 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
         port: want.port,
         fingerprint,
         pq: known.and_then(|h| h.pq()),
+        saved: store::named(&state.known_hosts, fingerprint).is_some(),
         launch: want.launch.clone(),
         profile: want.profile.clone(),
     })
@@ -266,11 +268,11 @@ mod tests {
         };
         let target = target_of(&state, &want("10.0.0.2")).unwrap();
         assert_eq!(
-            (target.fingerprint, target.pq),
-            ([1; 32], Some(PqPin::Confirmed([2; 32])))
+            (target.fingerprint, target.pq, target.saved),
+            ([1; 32], Some(PqPin::Confirmed([2; 32])), true)
         );
         let unsaved = target_of(&state, &want("10.0.0.9")).unwrap();
-        assert_eq!((unsaved.fingerprint, unsaved.pq), ([3; 32], None));
+        assert_eq!((unsaved.fingerprint, unsaved.pq, unsaved.saved), ([3; 32], None, false));
     }
 
     /// "Native" (0) dials the console's output; an explicit pick dials itself.

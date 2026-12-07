@@ -185,7 +185,7 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
             let connected = ended.unwrap_or_else(|_| Err(anyhow::anyhow!("the connect thread panicked")));
             // Kept before anything else reads the record: the host may already hold this pin.
             if let Some(pin) = pq_pin {
-                store.edit(|s| store::set_pq_pin(&mut s.known_hosts, target.fingerprint, pin));
+                store.edit(|s| store::set_pq_pin(&mut s.known_hosts, target.fingerprint, Some(pin)));
                 target.pq = Some(pin);
             }
             break 'ui UiOutcome::Launch(Box::new(ConnectOutcome {

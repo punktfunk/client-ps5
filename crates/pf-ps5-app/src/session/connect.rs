@@ -109,9 +109,11 @@ pub struct ConnectParams {
     pub identity: (String, String),
     /// Trusted host fingerprint from a prior pairing; `None` = trust-on-first-use.
     pub pin: Option<[u8; 32]>,
-    /// The host's ML-DSA-87 pin the record holds. The dial offers this device's ML-DSA-87
-    /// identity with or without one.
+    /// The host's ML-DSA-87 pin the record holds.
     pub pq: Option<PqPin>,
+    /// Whether the dial offers this device's ML-DSA-87 identity: only when a saved record names
+    /// the host, so the pin the host answers with is kept.
+    pub offer_pq: bool,
     /// Game/app handle for the host to launch once the session is up.
     pub launch: Option<String>,
     /// Handshake budget.
@@ -218,7 +220,8 @@ impl Negotiated {
 /// An ML-DSA-87 identity that can't be read keeps the dial on P-256, except under a confirmed
 /// pin, where the host admits only ML-DSA-87: that fails as `PairAgain`.
 fn dial(params: &ConnectParams, negotiated: &Negotiated) -> Result<NativeClient> {
-    let pq = pf_client_core::trust::pq_trust_of(crate::services::store::pq_identity(), params.pq).context("connect")?;
+    let identity = params.offer_pq.then(crate::services::store::pq_identity).flatten();
+    let pq = pf_client_core::trust::pq_trust_of(identity, params.pq).context("connect")?;
     NativeClient::connect(punktfunk_core::client::ConnectParams {
         compositor: params.compositor,
         // Session-default pad kind; this client drives one pad (index 0), so it equals a

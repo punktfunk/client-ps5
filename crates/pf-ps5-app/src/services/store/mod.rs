@@ -126,13 +126,19 @@ pub fn held_pq(hosts: &[KnownHost], name: [u8; 32]) -> Option<PqPin> {
     named(hosts, name).and_then(|i| hosts[i].pq())
 }
 
-/// Hold `pin` as the ML-DSA-87 pin of the host named `name`. `false` when no record names it.
-pub fn set_pq_pin(hosts: &mut [KnownHost], name: [u8; 32], pin: PqPin) -> bool {
-    let Some(i) = named(hosts, name) else {
-        return false;
-    };
-    hosts[i].set_pq(Some(pin));
-    true
+/// Hold `pin` as the ML-DSA-87 pin of the host named `name`, on every record that names it:
+/// records are kept per address, so one host can have two. `false` when none names it.
+pub fn set_pq_pin(hosts: &mut [KnownHost], name: [u8; 32], pin: Option<PqPin>) -> bool {
+    let name = shared::hex(name);
+    let mut found = false;
+    for h in hosts
+        .iter_mut()
+        .filter(|h| pf_client_core::trust::same_pin(&h.fp_hex, &name) == Some(true))
+    {
+        h.set_pq(pin);
+        found = true;
+    }
+    found
 }
 
 /// Keep the pin a reconnect's dial changed: load, set it on the record `name` names, save. The
@@ -140,7 +146,7 @@ pub fn set_pq_pin(hosts: &mut [KnownHost], name: [u8; 32], pin: PqPin) -> bool {
 /// ended.
 pub fn keep_pq_pin(name: [u8; 32], pin: PqPin) {
     let mut state = load();
-    if !set_pq_pin(&mut state.known_hosts, name, pin) {
+    if !set_pq_pin(&mut state.known_hosts, name, Some(pin)) {
         tracing::warn!("host's ML-DSA-87 pin not kept: no saved host has its name");
         return;
     }
@@ -150,8 +156,9 @@ pub fn keep_pq_pin(name: [u8; 32], pin: PqPin) {
 }
 
 /// The identity and pin a management call to the host named `name` goes out with: ML-DSA-87
-/// once a pin is `held` and the identity reads, else `p256` and the name. A pending pin counts:
-/// the host drops P-256 the moment it sees ML-DSA-87. No name: `p256`, unpinned.
+/// once a pin is `held` and this process holds the identity, else `p256` and the name. A
+/// pending pin counts: the host drops P-256 the moment it sees ML-DSA-87. No name: `p256`,
+/// unpinned.
 pub fn mgmt_certs(
     p256: &(String, String),
     name: Option<[u8; 32]>,
@@ -160,7 +167,7 @@ pub fn mgmt_certs(
     let Some(name) = name else {
         return (p256, None);
     };
-    let pq = held.and_then(|_| pq_identity());
+    let pq = held.and_then(|_| identity::pq_identity_loaded());
     let (identity, pin) = pf_client_core::trust::mgmt_certs_of(p256, pq, name, held);
     (identity, Some(pin))
 }
@@ -169,20 +176,22 @@ pub fn mgmt_certs(
 mod tests {
     use super::*;
 
-    /// A pin is held on the record whose name matches, in either hex case, and nowhere else.
+    /// A pin is held on every record whose name matches, in either hex case, and nowhere else.
     #[test]
-    fn a_kept_pin_lands_on_the_record_its_name_matches() {
+    fn a_kept_pin_lands_on_the_records_its_name_matches() {
         let record = |fp: [u8; 32]| {
             let mut h = KnownHost::default();
             h.set_fingerprint(fp);
             h
         };
-        let mut hosts = vec![record([1; 32]), record([2; 32]), KnownHost::default()];
+        let mut hosts = vec![record([1; 32]), record([2; 32]), KnownHost::default(), record([2; 32])];
         hosts[1].fp_hex.make_ascii_uppercase();
-        let pin = PqPin::Pending([9; 32]);
+        let pin = Some(PqPin::Pending([9; 32]));
         assert!(set_pq_pin(&mut hosts, [2; 32], pin));
-        assert_eq!(held_pq(&hosts, [2; 32]), Some(pin));
+        assert_eq!((hosts[1].pq(), hosts[3].pq()), (pin, pin));
         assert_eq!((hosts[0].pq(), hosts[2].pq()), (None, None));
+        assert!(set_pq_pin(&mut hosts, [2; 32], None));
+        assert_eq!((hosts[1].pq(), hosts[3].pq()), (None, None));
         assert!(!set_pq_pin(&mut hosts, [3; 32], pin));
     }
 

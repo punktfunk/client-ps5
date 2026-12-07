@@ -213,10 +213,7 @@ impl Service {
             self.screens.insert(key, (Instant::now(), Some(rows)));
             self.rows_dirty = true;
         }
-        for (name, pin) in self.pq_kept.try_iter() {
-            self.store
-                .edit(|state| store::set_pq_pin(&mut state.known_hosts, name, pin));
-        }
+        self.keep_pq_pins();
         if self.last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
             self.start_sweep();
         }
@@ -238,6 +235,15 @@ impl Service {
     pub(crate) fn stop(&mut self) {
         if let Some(cancel) = self.wake_cancel.take() {
             cancel.store(true, Ordering::SeqCst);
+        }
+        self.keep_pq_pins();
+    }
+
+    /// Save the ML-DSA-87 pins the speed tests sent back.
+    fn keep_pq_pins(&mut self) {
+        for (name, pin) in self.pq_kept.try_iter() {
+            self.store
+                .edit(|state| store::set_pq_pin(&mut state.known_hosts, name, Some(pin)));
         }
     }
 
@@ -782,8 +788,8 @@ impl Service {
         self.handles.console.set_pair(PairStatus { req, phase });
     }
 
-    /// Save a host this console just paired with, returning its row key. The record keeps the
-    /// host's ML-DSA-87 pin the pairing returned, or none: a pairing starts the pin over.
+    /// Save a host this console just paired with, returning its row key. Every record of the
+    /// host keeps the ML-DSA-87 pin the pairing returned, or none: a pairing starts it over.
     fn remember_paired(&mut self, outcome: PairOutcome, paired: PairedHost) -> String {
         let key = shared::host_key(&shared::hex(paired.host), &outcome.addr, outcome.port);
         self.store.edit(|state| {
@@ -802,10 +808,10 @@ impl Service {
                 ..KnownHost::default()
             };
             record.set_fingerprint(paired.host);
-            record.set_pq(paired.pq);
             if let Some(fresh) = store::upsert_known_host(&mut state.known_hosts, record) {
                 store::seed_new_host_profiles(fresh, &mut state.profiles);
             }
+            store::set_pq_pin(&mut state.known_hosts, paired.host, paired.pq);
             true
         });
         // It answered a handshake a moment ago, so the pip should not wait for the next sweep.
