@@ -1015,10 +1015,12 @@ fn session(ctx: &Ctx) -> Result<Outcome> {
                 h,
                 port,
                 (&identity.0, &identity.1),
+                None,
                 code,
                 "PS5 probe",
                 Duration::from_secs(15),
-            )?;
+            )?
+            .host;
             let hex = fp.iter().fold(String::with_capacity(64), |mut s, b| {
                 use std::fmt::Write as _;
                 let _ = write!(s, "{b:02x}");
