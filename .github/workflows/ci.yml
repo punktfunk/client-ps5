@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 env:
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
