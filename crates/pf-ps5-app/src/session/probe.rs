@@ -6,26 +6,28 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use punktfunk_core::client::{NativeClient, ProbeOutcome};
+use punktfunk_core::client::{NativeClient, PqTrust, ProbeOutcome};
 use punktfunk_core::config::Mode;
 use punktfunk_core::{quic, PunktfunkError};
 
-/// Opens a handshake-only session: no video backend loads, no pump thread spawns, nothing is
-/// presented. A throwaway 720p mode, whole-AU delivery, no cursor, no HDR metadata, the host's
-/// own device label.
+/// Opens a speed test's handshake-only session, which [`run_speed_probe`] measures over: no
+/// video backend loads, no pump thread spawns, nothing is presented. A throwaway 720p mode,
+/// whole-AU delivery, no cursor, no HDR metadata, the host's own device label. Blocks.
+///
+/// `pq` is this device's ML-DSA-87 offer, given only on a dial pinned to a saved record: the
+/// pin the host answers with ([`NativeClient::pq_pin`]) is kept there.
 ///
 /// `video_caps` matches a real session's (AES-GCM, which the console's CPU accelerates):
 /// `punktfunk-core` counts delivered bytes after decrypt, so the probe measures the cipher a
 /// stream uses.
-fn handshake_only(
+pub fn dial_speed_probe(
     host: &str,
     port: u16,
-    bitrate_kbps: u32,
-    video_codecs: u8,
-    pin: Option<[u8; 32]>,
     identity: (String, String),
+    pin: Option<[u8; 32]>,
+    pq: Option<PqTrust>,
     timeout: Duration,
-) -> punktfunk_core::Result<NativeClient> {
+) -> Result<NativeClient> {
     // The negotiated mode is irrelevant here (immediately dropped); a small 720p request keeps
     // the host from doing needless 4K/HEVC setup for a connection we close at once.
     let mode = Mode {
@@ -35,13 +37,17 @@ fn handshake_only(
         refresh_mhz: 0,
     };
     NativeClient::connect(punktfunk_core::client::ConnectParams {
-        bitrate_kbps,
+        // Not 0: zero arms core's own startup capacity probe, which shares the one
+        // `ProbeState` slot with ours. A pinned rate disarms it; nothing decodes here.
+        bitrate_kbps: PROBE_SESSION_BITRATE_KBPS,
         video_caps: 0,
-        video_codecs,
+        video_codecs: quic::CODEC_HEVC | quic::CODEC_H264,
         pin,
         identity: Some(identity),
+        pq,
         ..punktfunk_core::client::ConnectParams::new(host, port, mode, timeout)
     })
+    .context("speed test connect")
 }
 
 /// What the host is asked to burst during a speed test, and for how long.
@@ -79,7 +85,8 @@ pub struct SpeedProbeResult {
     pub confirmed: bool,
 }
 
-/// Runs one network speed test against `host` and returns the host's final measurement.
+/// Runs one network speed test over `client`, a [`dial_speed_probe`] connection, and returns
+/// the host's final measurement.
 ///
 /// Uses [`NativeClient`] directly rather than `session::connect`:
 /// no video backend is loaded and no pump thread is spawned, so the punch-through plane
@@ -87,27 +94,7 @@ pub struct SpeedProbeResult {
 /// presented. Blocks; run it on a worker thread.
 ///
 /// `progress` is called with each partial poll so the UI can show the figure climbing.
-pub fn run_speed_probe(
-    host: &str,
-    port: u16,
-    identity: (String, String),
-    pin: Option<[u8; 32]>,
-    timeout: Duration,
-    mut progress: impl FnMut(ProbeOutcome),
-) -> Result<SpeedProbeResult> {
-    let client = handshake_only(
-        host,
-        port,
-        // Not 0: zero arms core's own startup capacity probe, which shares the one
-        // `ProbeState` slot with ours. A pinned rate disarms it; nothing decodes here.
-        PROBE_SESSION_BITRATE_KBPS,
-        quic::CODEC_HEVC | quic::CODEC_H264,
-        pin,
-        identity,
-        timeout,
-    )
-    .context("speed test connect")?;
-
+pub fn run_speed_probe(client: &NativeClient, mut progress: impl FnMut(ProbeOutcome)) -> Result<SpeedProbeResult> {
     // The negotiated session, logged before the burst: if a measurement comes back
     // empty, this line is what says whether the connection itself was sane.
     tracing::info!(

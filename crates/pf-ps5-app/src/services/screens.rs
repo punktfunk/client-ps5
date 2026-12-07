@@ -21,22 +21,17 @@ pub fn fetch(addr: &str, mgmt_port: u16, identity: &(String, String), pin: Optio
         .ok()
 }
 
-/// Writes this device's pick, blocking. Any answer outside 2xx is [`LibraryError::Http`], a 403
-/// included: the host refuses a device without the screen grant that way.
+/// Writes this device's pick, blocking, over the management call's `identity` and `pin`. Any
+/// answer outside 2xx is [`LibraryError::Http`], a 403 included: the host refuses a device
+/// without the screen grant that way.
 pub fn set_pick(
     addr: &str,
     mgmt_port: u16,
-    identity: &(String, String),
-    pin: Option<[u8; 32]>,
+    p256_cert: &str,
+    (identity, pin): (&(String, String), Option<[u8; 32]>),
     pick: &Pick,
 ) -> Result<(), LibraryError> {
-    let device = punktfunk_core::quic::endpoint::fingerprint_of_pem(&identity.0)
-        .map_err(|e| LibraryError::Identity(e.to_string()))?;
-    let url = format!(
-        "{}/api/v1/display/clients/{}",
-        base_url(addr, mgmt_port),
-        crate::services::store::shared::hex(device)
-    );
+    let url = pick_url(addr, mgmt_port, p256_cert)?;
     let agent = agent_within(identity, pin, budget::REQUEST)?;
     match agent
         .put(url.as_str())
@@ -47,6 +42,18 @@ pub fn set_pick(
         Err(ureq::Error::StatusCode(code)) => Err(LibraryError::Http(code)),
         Err(e) => Err(classify(e)),
     }
+}
+
+/// Where this device's pick lives: under its P-256 certificate's fingerprint, the name the host
+/// keeps this device by, whichever certificate the call goes out on.
+fn pick_url(addr: &str, mgmt_port: u16, p256_cert: &str) -> Result<String, LibraryError> {
+    let device = punktfunk_core::quic::endpoint::fingerprint_of_pem(p256_cert)
+        .map_err(|e| LibraryError::Identity(e.to_string()))?;
+    Ok(format!(
+        "{}/api/v1/display/clients/{}",
+        base_url(addr, mgmt_port),
+        crate::services::store::shared::hex(device)
+    ))
 }
 
 /// The PUT body: the screen, and a role's topology beside it.
@@ -82,6 +89,16 @@ mod tests {
             older.may_choose && older.role.is_none(),
             "a host before the grant lets every device"
         );
+    }
+
+    /// The pick is filed under the P-256 certificate's fingerprint.
+    #[test]
+    fn the_pick_url_names_the_p256_certificate() {
+        use punktfunk_core::quic::endpoint;
+        let (p256, _) = endpoint::generate_identity().unwrap();
+        let name = crate::services::store::shared::hex(endpoint::fingerprint_of_pem(&p256).unwrap());
+        let url = pick_url("10.0.0.2", 47990, &p256).unwrap();
+        assert_eq!(url, format!("https://10.0.0.2:47990/api/v1/display/clients/{name}"));
     }
 
     /// A role carries its topology; a monitor sends the screen alone.

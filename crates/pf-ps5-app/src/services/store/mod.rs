@@ -2,7 +2,8 @@
 //!
 //! - [`load`] / [`save`] read and write the whole [`Persisted`] document.
 //! - [`StateWriter`] is what the app actually saves through: off-thread, coalescing.
-//! - [`load_or_create_identity`] handles the PEM pair, which stays outside the document.
+//! - [`load_or_create_identity`] and [`load_or_create_pq_identity`] handle the PEM pairs, which
+//!   stay outside the document.
 pub mod console;
 mod identity;
 pub mod shared;
@@ -12,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
+use punktfunk_core::client::PqPin;
 
+use crate::core::model::KnownHost;
 use crate::core::VERSION;
 
 pub use crate::core::model::{
@@ -20,7 +23,7 @@ pub use crate::core::model::{
 };
 pub use crate::core::settings::Ps5Settings;
 pub use crate::services::paths::app_dir;
-pub use identity::load_or_create_identity;
+pub use identity::{load_or_create_identity, load_or_create_pq_identity, pq_identity};
 pub use pf_client_core::trust::Settings;
 pub use writer::StateWriter;
 
@@ -108,9 +111,80 @@ pub fn save(state: &Persisted) -> Result<()> {
     crate::services::atomic::write(&path(), &json, "settings.json")
 }
 
+/// The index of the record whose name, its P-256 fingerprint, is `name` ([`trust::same_pin`]).
+///
+/// [`trust::same_pin`]: pf_client_core::trust::same_pin
+pub fn named(hosts: &[KnownHost], name: [u8; 32]) -> Option<usize> {
+    let name = shared::hex(name);
+    hosts
+        .iter()
+        .position(|h| pf_client_core::trust::same_pin(&h.fp_hex, &name) == Some(true))
+}
+
+/// The ML-DSA-87 pin held for the host named `name`.
+pub fn held_pq(hosts: &[KnownHost], name: [u8; 32]) -> Option<PqPin> {
+    named(hosts, name).and_then(|i| hosts[i].pq())
+}
+
+/// Hold `pin` as the ML-DSA-87 pin of the host named `name`. `false` when no record names it.
+pub fn set_pq_pin(hosts: &mut [KnownHost], name: [u8; 32], pin: PqPin) -> bool {
+    let Some(i) = named(hosts, name) else {
+        return false;
+    };
+    hosts[i].set_pq(Some(pin));
+    true
+}
+
+/// Keep the pin a reconnect's dial changed: load, set it on the record `name` names, save. The
+/// stream runtime holds no [`StateWriter`]; the menu's writer flushed and joined as the menu
+/// ended.
+pub fn keep_pq_pin(name: [u8; 32], pin: PqPin) {
+    let mut state = load();
+    if !set_pq_pin(&mut state.known_hosts, name, pin) {
+        tracing::warn!("host's ML-DSA-87 pin not kept: no saved host has its name");
+        return;
+    }
+    if let Err(e) = save(&state) {
+        tracing::warn!(error = %format!("{e:#}"), "host's ML-DSA-87 pin not saved");
+    }
+}
+
+/// The identity and pin a management call to the host named `name` goes out with: ML-DSA-87
+/// once a pin is `held` and the identity reads, else `p256` and the name. A pending pin counts:
+/// the host drops P-256 the moment it sees ML-DSA-87. No name: `p256`, unpinned.
+pub fn mgmt_certs(
+    p256: &(String, String),
+    name: Option<[u8; 32]>,
+    held: Option<PqPin>,
+) -> (&(String, String), Option<[u8; 32]>) {
+    let Some(name) = name else {
+        return (p256, None);
+    };
+    let pq = held.and_then(|_| pq_identity());
+    let (identity, pin) = pf_client_core::trust::mgmt_certs_of(p256, pq, name, held);
+    (identity, Some(pin))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pin is held on the record whose name matches, in either hex case, and nowhere else.
+    #[test]
+    fn a_kept_pin_lands_on_the_record_its_name_matches() {
+        let record = |fp: [u8; 32]| {
+            let mut h = KnownHost::default();
+            h.set_fingerprint(fp);
+            h
+        };
+        let mut hosts = vec![record([1; 32]), record([2; 32]), KnownHost::default()];
+        hosts[1].fp_hex.make_ascii_uppercase();
+        let pin = PqPin::Pending([9; 32]);
+        assert!(set_pq_pin(&mut hosts, [2; 32], pin));
+        assert_eq!(held_pq(&hosts, [2; 32]), Some(pin));
+        assert_eq!((hosts[0].pq(), hosts[2].pq()), (None, None));
+        assert!(!set_pq_pin(&mut hosts, [3; 32], pin));
+    }
 
     /// Only a missing or unparsable document reads as empty and saveable. The unparsable one
     /// is kept as `.bad`, and one that can't be read turns saving off.

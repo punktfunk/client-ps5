@@ -230,7 +230,7 @@ enum Next {
 pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     let ConnectOutcome {
         connected,
-        target,
+        mut target,
         settings,
         exit_plan,
     } = launch;
@@ -256,7 +256,7 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
                 redials += 1;
                 super::teardown(connected);
                 tracing::info!("link lost — redial {redials} of {RECONNECTS}");
-                match redial(app, &target, &settings) {
+                match redial(app, &mut target, &settings) {
                     Some(c) => connected = c,
                     None => return StreamOutcome::ReturnToMenu(Some(pf_l10n::client::ended_lost().into())),
                 }
@@ -270,10 +270,11 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     }
 }
 
-/// Dials the same target again, drawing a plain frame while it waits.
+/// Dials the same target again, drawing a plain frame while it waits. A change to the host's
+/// ML-DSA-87 pin is saved and carried in `target` for the next redial, however the dial ended.
 fn redial(
     app: &mut App,
-    target: &crate::core::model::ConnectTarget,
+    target: &mut crate::core::model::ConnectTarget,
     settings: &crate::services::store::Settings,
 ) -> Option<Connected> {
     let native = super::menu::native_mode(app);
@@ -289,7 +290,12 @@ fn redial(
     while !pending.is_finished() {
         let _ = app.display.frame(&mut |_| {});
     }
-    match pending.join() {
+    let (ended, pq_pin) = pending.join();
+    if let Some(pin) = pq_pin {
+        crate::services::store::keep_pq_pin(target.fingerprint, pin);
+        target.pq = Some(pin);
+    }
+    match ended {
         Ok(Ok(c)) => Some(c),
         Ok(Err(e)) => {
             tracing::warn!("redial: {e:#}");
