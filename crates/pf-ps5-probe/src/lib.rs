@@ -998,13 +998,14 @@ fn mdns(ctx: &Ctx) -> Result<Outcome> {
 }
 
 /// Pairs on the first run (with the PIN), reconnects with the saved pin afterwards, receives
-/// frames at 1080p60 and sends input: the headless client.
+/// frames at 1080p60 and sends input: the headless client. On an identity of its own, so a
+/// probe pairing never touches the app's.
 fn session(ctx: &Ctx) -> Result<Outcome> {
     let Some((h, port)) = host(ctx) else {
         return Ok(Outcome::Skip("no host in probe.json".into()));
     };
-    let identity = pf_ps5_app::services::store::load_or_create_identity()?;
-    let pin_file = ctx.dir.join("probe-host-pin.hex");
+    let identity = probe_identity(&ctx.dir)?;
+    let pin_file = ctx.dir.join("probe-host.fp");
     let saved = std::fs::read_to_string(&pin_file)
         .ok()
         .and_then(|s| pf_client_hex(s.trim()));
@@ -1080,6 +1081,19 @@ fn session(ctx: &Ctx) -> Result<Outcome> {
         bytes as f64 * 8.0 / secs / 1e6,
         client.codec
     ))
+}
+
+/// The probe's P-256 client identity, kept in the data folder so a pairing outlives the run.
+fn probe_identity(dir: &Path) -> Result<(String, String)> {
+    let (cert_path, key_path) = (dir.join("probe-cert.pem"), dir.join("probe-key.pem"));
+    if let (Ok(cert), Ok(key)) = (std::fs::read_to_string(&cert_path), std::fs::read_to_string(&key_path)) {
+        return Ok((cert, key));
+    }
+    let (cert, key) =
+        punktfunk_core::quic::endpoint::generate_identity().map_err(|e| anyhow!("generate identity: {e}"))?;
+    std::fs::write(&cert_path, &cert).with_context(|| format!("write {}", cert_path.display()))?;
+    std::fs::write(&key_path, &key).with_context(|| format!("write {}", key_path.display()))?;
+    Ok((cert, key))
 }
 
 fn pf_client_hex(s: &str) -> Option<[u8; 32]> {

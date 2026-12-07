@@ -4,10 +4,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
+use punktfunk_core::client::PqPin;
 use punktfunk_core::config::{CompositorPref, Mode};
 use punktfunk_core::quic::v2::hello::ScreenWish;
 
-use crate::core::model::{ConnectTarget, GamepadType};
+use crate::core::model::{ConnectTarget, GamepadType, Persisted};
 use crate::core::settings::Ps5Settings;
 use crate::services::power::ExitPlan;
 use crate::services::store::console::ConsoleStore;
@@ -27,8 +28,11 @@ impl PendingConnect {
         self.handle.as_ref().is_none_or(std::thread::JoinHandle::is_finished)
     }
 
-    pub(super) fn join(mut self) -> std::thread::Result<Result<session::Connected>> {
-        self.handle.take().expect("pending connect handle").join()
+    /// The connect's end, and what its dial changed of the host's ML-DSA-87 pin, which the
+    /// caller keeps whatever the end.
+    pub(super) fn join(mut self) -> (std::thread::Result<Result<session::Connected>>, Option<PqPin>) {
+        let ended = self.handle.take().expect("pending connect handle").join();
+        (ended, self.attempt.pq_pin())
     }
 }
 
@@ -118,6 +122,8 @@ pub(super) fn spawn(
                     audio_channels: settings.audio_channels,
                     identity,
                     pin: Some(target.fingerprint),
+                    pq: target.pq,
+                    offer_pq: target.saved,
                     launch: target.launch,
                     profile: target.profile,
                     timeout: crate::services::budget::CONNECT,
@@ -162,19 +168,12 @@ pub(super) fn start(
     store: &Arc<ConsoleStore>,
     media: &Media,
     identity: &(String, String),
-    want: Launch,
+    want: &Launch,
     native: Mode,
     overlay: Option<&pf_client_core::presets::SettingsOverlay>,
 ) -> Result<Started> {
     let state = store.snapshot();
-    let known = state
-        .known_hosts
-        .iter()
-        .find(|h| h.addr == want.addr && h.port == want.port);
-    let fingerprint = known
-        .and_then(crate::core::model::KnownHost::fingerprint)
-        .or_else(|| shared::parse_fp(&want.fp_hex))
-        .context("that host isn't paired with this console yet")?;
+    let target = target_of(&state, want)?;
     let mut settings = shared::launch_settings(
         &state,
         &want.addr,
@@ -200,19 +199,34 @@ pub(super) fn start(
     if settings.gamepad_type() == GamepadType::Auto {
         settings.set_gamepad_type(GamepadType::DualSense);
     }
-    let target = ConnectTarget {
-        host: want.addr,
-        port: want.port,
-        fingerprint,
-        launch: want.launch,
-        profile: want.profile,
-    };
     let handle = spawn(media, identity.clone(), target.clone(), settings.clone(), native)?;
     Ok((handle, target, settings))
 }
 
+/// What `want` dials: the saved record's name and ML-DSA-87 pin, else the name the row carries.
+fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
+    let known = state
+        .known_hosts
+        .iter()
+        .find(|h| h.addr == want.addr && h.port == want.port);
+    let fingerprint = known
+        .and_then(crate::core::model::KnownHost::fingerprint)
+        .or_else(|| shared::parse_fp(&want.fp_hex))
+        .context("that host isn't paired with this console yet")?;
+    Ok(ConnectTarget {
+        host: want.addr.clone(),
+        port: want.port,
+        fingerprint,
+        pq: known.and_then(|h| h.pq()),
+        saved: store::named(&state.known_hosts, fingerprint).is_some(),
+        launch: want.launch.clone(),
+        profile: want.profile.clone(),
+    })
+}
+
 /// What to do to the selected host on the way out: only a host that answered its last
-/// reachability check, since a host already down costs the whole budget.
+/// reachability check, since a host already down costs the whole budget. The plan names the
+/// host; its certificates are read when it runs, so a pin a later dial kept is used.
 pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Option<ExitPlan> {
     let state = service.store.snapshot();
     let (host, port) = state.selected_host.clone()?;
@@ -226,7 +240,7 @@ pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Optio
         addr: known.addr.clone(),
         mgmt_port: known.mgmt_port.unwrap_or(crate::services::library::DEFAULT_MGMT_PORT),
         identity: identity.clone(),
-        pin: Some(known.fingerprint()?),
+        name: known.fingerprint()?,
         action: known.exit_action,
     })
 }
@@ -234,6 +248,32 @@ pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A launch dials the saved record's name with the ML-DSA-87 pin it holds.
+    #[test]
+    fn a_target_carries_the_records_pin() {
+        let mut state = Persisted::default();
+        let mut host = crate::core::model::KnownHost::default();
+        (host.addr, host.port) = ("10.0.0.2".into(), 9777);
+        host.set_fingerprint([1; 32]);
+        host.set_pq(Some(PqPin::Confirmed([2; 32])));
+        state.known_hosts.push(host);
+        let want = |addr: &str| Launch {
+            addr: addr.into(),
+            port: 9777,
+            fp_hex: shared::hex([3; 32]),
+            launch: None,
+            preset: None,
+            profile: None,
+        };
+        let target = target_of(&state, &want("10.0.0.2")).unwrap();
+        assert_eq!(
+            (target.fingerprint, target.pq, target.saved),
+            ([1; 32], Some(PqPin::Confirmed([2; 32])), true)
+        );
+        let unsaved = target_of(&state, &want("10.0.0.9")).unwrap();
+        assert_eq!((unsaved.fingerprint, unsaved.pq, unsaved.saved), ([3; 32], None, false));
+    }
 
     /// "Native" (0) dials the console's output; an explicit pick dials itself.
     #[test]

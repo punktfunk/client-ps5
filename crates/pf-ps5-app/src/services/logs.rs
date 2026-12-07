@@ -11,8 +11,9 @@ pub struct HostTarget {
     pub name: String,
     pub addr: String,
     pub mgmt_port: u16,
+    /// The identity and pin of the management call ([`crate::services::store::mgmt_certs`]).
     pub identity: (String, String),
-    pub pin: [u8; 32],
+    pub pin: Option<[u8; 32]>,
 }
 
 /// Reads the newest `budget` bytes, dropping any partial leading line.
@@ -73,8 +74,8 @@ fn post_log(target: &HostTarget) -> Result<String, String> {
         "punktfunk-ps5 {} — client log bundle\n{previous}{log}",
         crate::core::build_id(),
     );
-    let agent = library::agent(&target.identity, Some(target.pin))
-        .map_err(|e| console::console_logs_send_failed(&target.name, e))?;
+    let agent =
+        library::agent(&target.identity, target.pin).map_err(|e| console::console_logs_send_failed(&target.name, e))?;
     let url = format!(
         "{}/api/v1/client-logs",
         library::base_url(&target.addr, target.mgmt_port)

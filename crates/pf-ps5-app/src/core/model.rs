@@ -11,6 +11,10 @@ pub struct ConnectTarget {
     /// The pinned host fingerprint. Always present: the pin *is* the pair state, and
     /// every launch path bails on an unpaired host before building one of these.
     pub fingerprint: [u8; 32],
+    /// The host's ML-DSA-87 pin as the record holds it; a dial that changes it updates this.
+    pub pq: Option<punktfunk_core::client::PqPin>,
+    /// A saved, paired record names the host, so a pin the dial brings back has a place to go.
+    pub saved: bool,
     /// Library entry id to launch, or `None` for desktop.
     pub launch: Option<String>,
     /// The host profile to play as; `None` lets the host choose.
@@ -107,10 +111,13 @@ impl KnownHost {
     }
 }
 
-/// Upserts by `(addr, port)`, keeping the existing pin if the new record is unpaired (a fresh
-/// mDNS discovery shouldn't clobber a paired host) — same reasoning for `mac` and `os`,
-/// learned separately. The record's id, its profile bindings, its pins, `wol_auto` and the
-/// exit action are *always* kept from the existing record: only their own screens change them, so no add/edit/re-pair flow may clobber any.
+/// Upserts by `(addr, port)`. An unpaired new record keeps the existing one's certificate pins,
+/// the name and the ML-DSA-87 pin: a fresh mDNS discovery shouldn't clobber a paired host. A
+/// paired one brings its own ML-DSA-87 pin, or none: a pairing starts it over. `mac` and `os`,
+/// learned separately, are kept when the new record has none. The record's id, its profile
+/// bindings, its pinned cards, `wol_auto` and the exit action are *always* kept from the
+/// existing record: only their own screens change them, so no add/edit/re-pair flow may
+/// clobber any.
 ///
 /// Returns the inserted record when it was genuinely new, so the caller can seed what a first
 /// sighting gets ([`seed_new_host_profiles`]) without looking it up again. `None` for a merge:
@@ -124,6 +131,7 @@ pub fn upsert_known_host(hosts: &mut Vec<KnownHost>, mut new: KnownHost) -> Opti
     if !new.is_paired() {
         new.fp_hex.clone_from(&existing.fp_hex);
         new.paired = existing.paired;
+        new.set_pq(existing.pq());
     }
     if new.mac.is_empty() {
         new.mac.clone_from(&existing.mac);
@@ -430,5 +438,41 @@ mod tests {
         assert!(hosts[0].is_paired() && hosts[0].wol_auto);
         assert_eq!(hosts[0].id, h.id);
         assert_eq!(hosts[0].game_profile("doom"), Some("p1"));
+    }
+
+    /// A re-pair writes the ML-DSA-87 pin it brings, one with none clears it, and an unpaired
+    /// re-add keeps it. Unpairing drops both pins.
+    #[test]
+    fn a_pairing_starts_the_ml_dsa_pin_over() {
+        use punktfunk_core::client::PqPin;
+        let at = |pq: Option<PqPin>, paired: bool| {
+            let mut h = KnownHost {
+                shared: pf_client_core::trust::KnownHost {
+                    addr: "10.0.0.2".into(),
+                    port: 47_989,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            if paired {
+                h.set_fingerprint([0x5a; 32]);
+            }
+            h.set_pq(pq);
+            h
+        };
+        let first = Some(PqPin::Confirmed([1; 32]));
+        let mut hosts = vec![at(first, true)];
+        upsert_known_host(&mut hosts, at(None, false));
+        assert_eq!(hosts[0].pq(), first, "an unpaired re-add keeps it");
+        let second = Some(PqPin::Pending([2; 32]));
+        upsert_known_host(&mut hosts, at(second, true));
+        assert_eq!(hosts[0].pq(), second, "a re-pair writes its own");
+        upsert_known_host(&mut hosts, at(None, true));
+        assert_eq!(hosts[0].pq(), None, "a pairing with none clears it");
+
+        hosts[0].set_pq(second);
+        hosts[0].unpair();
+        assert!(!hosts[0].is_paired());
+        assert_eq!((hosts[0].pq(), hosts[0].pq_confirmed), (None, false));
     }
 }

@@ -146,7 +146,7 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
                     };
                     let what = format!("{title} on {}:{}", want.addr, want.port);
                     let overlay = app.test_run.as_ref().and_then(|run| run.settings.as_ref());
-                    match connect::start(&store, &app.media, &app.identity, want, native, overlay) {
+                    match connect::start(&store, &app.media, &app.identity, &want, native, overlay) {
                         Ok(started) => {
                             tracing::info!("console: launching {what}");
                             console.session_phase(SessionPhase::Connecting);
@@ -180,11 +180,14 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
         }
 
         if connect.as_ref().is_some_and(|(h, ..)| h.is_finished()) {
-            let (handle, target, settings) = connect.take().expect("just checked");
-            let connected = match handle.join() {
-                Ok(result) => result,
-                Err(_) => Err(anyhow::anyhow!("the connect thread panicked")),
-            };
+            let (handle, mut target, settings) = connect.take().expect("just checked");
+            let (ended, pq_pin) = handle.join();
+            let connected = ended.unwrap_or_else(|_| Err(anyhow::anyhow!("the connect thread panicked")));
+            // Kept before anything else reads the record: the host may already hold this pin.
+            if let Some(pin) = pq_pin {
+                store.edit(|s| store::set_pq_pin(&mut s.known_hosts, target.fingerprint, Some(pin)));
+                target.pq = Some(pin);
+            }
             break 'ui UiOutcome::Launch(Box::new(ConnectOutcome {
                 connected,
                 target,
