@@ -302,7 +302,7 @@ test-run bundle (§5.2). A package is done when its exit line is true on the con
 ### WP0 — Toolchain and runtime (the two-week investigation)
 
 Build: the target JSON, the pinned nightly and SDK revision, `scripts/toolchain.sh` installing
-both into a Docker image, the cmake/meson cross files, a `task build-probe`. The `pf-ps5-probe`
+both into a Docker image, the cmake/meson cross files, a `task package-probe`. The `pf-ps5-probe`
 binary runs numbered checks and prints one `probe NN ok|fail <detail>` line per check to klog and
 to its log file: allocation, threads, thread-locals, mutex/condvar under contention, monotonic and
 wall clocks, `available_parallelism`, files in `/download0` (create, rename, fsync, reopen after
