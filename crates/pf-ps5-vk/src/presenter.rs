@@ -568,6 +568,22 @@ impl Display for Presenter {
                 buffer,
                 &region,
             );
+            // The fence wait below orders the copy before the host read, but makes nothing visible.
+            self.dev.device.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::HOST,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[vk::BufferMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::HOST_READ)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .buffer(buffer)
+                    .size(vk::WHOLE_SIZE)],
+                &[],
+            );
             self.dev.device.end_command_buffer(cmd)?;
             let fence = self.dev.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
             let cmds = [cmd];
