@@ -204,6 +204,13 @@ impl Service {
         if let Some(discovery) = &mut self.discovery {
             for host in discovery.poll() {
                 self.rows_dirty = true;
+                self.store.edit(|state| {
+                    let mut changed = false;
+                    for h in state.known_hosts.iter_mut().filter(|h| same_host(h, &host)) {
+                        changed |= learn_advert(h, &host);
+                    }
+                    changed
+                });
                 self.discovered
                     .retain(|(d, _)| !(d.addr == host.addr && d.port == host.port));
                 self.discovered.push((host, Instant::now()));
@@ -1185,6 +1192,25 @@ fn pq_offer() -> Option<(&'static str, &'static str)> {
 /// either side that names another host. A dual-boot box's two systems share the address.
 fn same_host(h: &KnownHost, d: &DiscoveredHost) -> bool {
     (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port) && h.names(&d.fp_hex, "") != Some(false)
+}
+
+/// Copies what an advert carries onto the saved record of its host; `true` if anything changed.
+/// It teaches a wake MAC but never replaces one: anything on the LAN can claim a host's address.
+fn learn_advert(h: &mut KnownHost, d: &DiscoveredHost) -> bool {
+    let mut changed = false;
+    if h.mac.is_empty() && !d.mac.is_empty() {
+        h.mac.clone_from(&d.mac);
+        changed = true;
+    }
+    if !d.os.is_empty() && h.os != d.os {
+        h.os.clone_from(&d.os);
+        changed = true;
+    }
+    if d.mgmt_port.is_some_and(|p| p != 0) && h.mgmt_port != d.mgmt_port {
+        h.mgmt_port = d.mgmt_port;
+        changed = true;
+    }
+    changed
 }
 
 /// The two power rows this client renders, from the rights the host reported.
