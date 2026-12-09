@@ -31,9 +31,9 @@ pub struct StreamStats {
     /// without every producer re-deriving what "listening" means. Private: it is the session's own
     /// copy of that state, so both directions go through the accessors below.
     diagnostics: AtomicBool,
-    /// The decoder failed in a way no re-anchor undoes (`core::media::VideoSink::is_dead`). Read by
-    /// the stream loop, which ends the session on it: the transport is still healthy, so nothing
-    /// else would ever end it, and the user would sit in front of a frozen picture with no audio.
+    /// The decoder failed in a way no re-anchor undoes (`core::media::VideoSink::is_dead`). The
+    /// stream loop ends the session on it: the transport is still healthy, so nothing else would,
+    /// and the player would sit in front of a frozen picture.
     pub decoder_dead: AtomicBool,
 }
 

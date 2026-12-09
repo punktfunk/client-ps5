@@ -405,6 +405,11 @@ fn stream(
                 .to
                 .send(if open { ToInput::DialOpened } else { ToInput::DialClosed });
         }
+        if connected.stats.decoder_dead.load(Ordering::Relaxed) {
+            break Next::End(StreamOutcome::ReturnToMenu(Some(
+                pf_l10n::client::ended_unexpected().into(),
+            )));
+        }
         if connected.is_session_ended() {
             tracing::info!("session ended: {:?}", connected.end_reason());
             break if connected.end_reason() == PunktfunkEndReason::Lost {
