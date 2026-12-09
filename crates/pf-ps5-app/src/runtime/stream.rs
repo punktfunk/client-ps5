@@ -239,9 +239,12 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     let mut connected = match connected {
         Ok(c) => c,
         Err(e) => {
-            let why = crate::core::errors::friendly(&e);
             tracing::warn!("connect failed: {e:#}");
-            return end_test_run(app, false, &why).unwrap_or(StreamOutcome::ReturnToMenu(Some(why)));
+            if let Some(quit) = end_test_run(app, false, &format!("{e:#}")) {
+                return quit;
+            }
+            let why = crate::core::errors::friendly(&e, pf_l10n::client::dial_stream_start_failed());
+            return StreamOutcome::ReturnToMenu(Some(why));
         }
     };
     let mut redials = 0;
