@@ -19,6 +19,8 @@ pub struct ConnectTarget {
     pub launch: Option<String>,
     /// The host profile to play as; `None` lets the host choose.
     pub profile: Option<String>,
+    /// What the host set for the launched game: its size, rate, HDR and pad.
+    pub overrides: Option<pf_client_core::library::GameOverrides>,
 }
 
 /// One saved host: the record every punktfunk client stores (`trust::KnownHost`, flattened
@@ -111,42 +113,51 @@ impl KnownHost {
     }
 }
 
-/// Upserts by `(addr, port)`. An unpaired new record keeps the existing one's certificate pins,
-/// the name and the ML-DSA-87 pin: a fresh mDNS discovery shouldn't clobber a paired host. A
-/// paired one brings its own ML-DSA-87 pin, or none: a pairing starts it over. `mac` and `os`,
-/// learned separately, are kept when the new record has none. The record's id, its profile
-/// bindings, its pinned cards, `wol_auto` and the exit action are *always* kept from the
-/// existing record: only their own screens change them, so no add/edit/re-pair flow may
-/// clobber any.
+/// Saves a host this console just paired with, by the shared store's rule
+/// (`trust::KnownHosts::upsert_trusted`): the record holding its pin is refreshed and moves to
+/// its address, an unpinned placeholder there is retired into it, and a record with another pin
+/// stays, as a dual-boot box's other system does. `wol_auto` and the exit action stay with
+/// their record; a new one takes the retired placeholder's.
 ///
-/// Returns the inserted record when it was genuinely new, so the caller can seed what a first
-/// sighting gets ([`seed_new_host_profiles`]) without looking it up again. `None` for a merge:
-/// re-adding or re-pairing a host must not re-seed anything.
-pub fn upsert_known_host(hosts: &mut Vec<KnownHost>, mut new: KnownHost) -> Option<&mut KnownHost> {
-    let Some(at) = hosts.iter().position(|h| h.addr == new.addr && h.port == new.port) else {
-        hosts.push(new);
-        return hosts.last_mut();
+/// Returns the record when the console held nothing of this host, so the caller can seed what a
+/// first sighting gets ([`seed_new_host_profiles`]). `None` when the pin was saved already, or
+/// a placeholder at the address (typed, or unpaired) was retired into the pairing.
+pub fn upsert_paired(hosts: &mut Vec<KnownHost>, new: KnownHost) -> Option<&mut KnownHost> {
+    use pf_client_core::trust::{same_pin, KnownHosts};
+    for h in hosts.iter_mut().filter(|h| h.id.is_none()) {
+        h.id = Some(pf_client_core::presets::new_record_uuid());
+    }
+    let pin = new.fp_hex.clone();
+    let placeholder = hosts
+        .iter()
+        .find(|h| h.addr == new.addr && h.port == new.port && h.fp_hex.is_empty());
+    let known = placeholder.is_some() || hosts.iter().any(|h| same_pin(&h.fp_hex, &pin) == Some(true));
+    let placeholder = placeholder.map_or((new.wol_auto, new.exit_action), |h| (h.wol_auto, h.exit_action));
+    let console: std::collections::HashMap<String, (bool, ExitAction)> = hosts
+        .iter()
+        .filter_map(|h| Some((h.id.clone()?, (h.wol_auto, h.exit_action))))
+        .collect();
+    let mut shared = KnownHosts {
+        hosts: hosts.drain(..).map(|h| h.shared).collect(),
     };
-    let existing = &mut hosts[at];
-    if !new.is_paired() {
-        new.fp_hex.clone_from(&existing.fp_hex);
-        new.paired = existing.paired;
-        new.set_pq(existing.pq());
+    shared.upsert_trusted(new.shared);
+    hosts.extend(shared.hosts.into_iter().map(|shared| {
+        let (wol_auto, exit_action) = shared
+            .id
+            .as_ref()
+            .and_then(|id| console.get(id))
+            .copied()
+            .unwrap_or(placeholder);
+        KnownHost {
+            shared,
+            wol_auto,
+            exit_action,
+        }
+    }));
+    if known {
+        return None;
     }
-    if new.mac.is_empty() {
-        new.mac.clone_from(&existing.mac);
-    }
-    if new.os.is_empty() {
-        new.os.clone_from(&existing.os);
-    }
-    new.id.clone_from(&existing.id);
-    new.preset_id.clone_from(&existing.preset_id);
-    new.pinned_presets.clone_from(&existing.pinned_presets);
-    new.game_presets.clone_from(&existing.game_presets);
-    new.wol_auto = existing.wol_auto;
-    new.exit_action = existing.exit_action;
-    *existing = new;
-    None
+    hosts.iter_mut().find(|h| same_pin(&h.fp_hex, &pin) == Some(true))
 }
 
 fn unique_profile_name(catalog: &[StreamPreset], wanted: &str) -> String {
@@ -166,7 +177,7 @@ const DESKTOP_PROFILE_NAME: &str = "Desktop";
 /// default stays capture). Unlike a resolver rule, this pin is visible in Settings and mutable,
 /// so users see what's overriding the default and can adjust it.
 ///
-/// Takes the record [`upsert_known_host`] reports as new, so existing installs keep their state.
+/// Takes the record [`upsert_paired`] reports as new, so existing installs keep their state.
 /// Idempotent: a host with an existing Desktop binding is left alone.
 pub fn seed_new_host_profiles(host: &mut KnownHost, profiles: &mut Vec<StreamPreset>) {
     if host.game_profile(DESKTOP_PIN_ID).is_some() {
@@ -314,9 +325,6 @@ pub fn recommended_bitrate_kbps(throughput_kbps: u32) -> u32 {
 pub struct Persisted {
     pub settings: pf_client_core::trust::Settings,
     pub known_hosts: Vec<KnownHost>,
-    /// The host the user last had active — so relaunching lands back on its library.
-    /// `(host, port)`, not an index: `known_hosts` order isn't stable across a forget/re-add.
-    pub selected_host: Option<(String, u16)>,
     /// The app version that last wrote this document (`core::VERSION`). `None` means it
     /// was written before versioning existed — the only signal a future migration gets about
     /// which shape it is reading. `store::load` stamps it on first sight.
@@ -338,7 +346,6 @@ impl Default for Persisted {
         Self {
             settings: crate::core::settings::default_document(),
             known_hosts: Vec::new(),
-            selected_host: None,
             version: None,
             profiles: Vec::new(),
         }
@@ -366,6 +373,9 @@ pub struct GameEntry {
     /// Packaged brand mark token, such as `steam`, for art-less launcher cards.
     #[serde(default)]
     pub icon: Option<String>,
+    /// What the host set for this game, applied at the connect that launches it.
+    #[serde(default)]
+    pub overrides: Option<pf_client_core::library::GameOverrides>,
 }
 
 #[cfg(test)]
@@ -420,55 +430,74 @@ mod tests {
         assert!(back.is_paired());
         assert_eq!(back.fingerprint(), Some([0x5a; 32]));
 
-        // Re-adding the host unpaired keeps the pin, the id and the bindings.
+        // Pairing it again keeps the id, the bindings and this console's own fields.
         let mut hosts = vec![h.clone()];
-        upsert_known_host(
-            &mut hosts,
-            KnownHost {
-                shared: pf_client_core::trust::KnownHost {
-                    name: "desk".into(),
-                    addr: "10.0.0.2".into(),
-                    port: 47_989,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        );
+        let mut again = KnownHost::default();
+        (again.addr, again.port) = ("10.0.0.2".into(), 47_989);
+        again.set_fingerprint([0x5a; 32]);
+        assert!(upsert_paired(&mut hosts, again).is_none(), "not new");
         assert_eq!(hosts.len(), 1);
         assert!(hosts[0].is_paired() && hosts[0].wol_auto);
         assert_eq!(hosts[0].id, h.id);
         assert_eq!(hosts[0].game_profile("doom"), Some("p1"));
     }
 
-    /// A re-pair writes the ML-DSA-87 pin it brings, one with none clears it, and an unpaired
-    /// re-add keeps it. Unpairing drops both pins.
+    fn paired_at(addr: &str, fp: u8) -> KnownHost {
+        let mut h = KnownHost::default();
+        (h.addr, h.port) = (addr.into(), 47_989);
+        h.set_fingerprint([fp; 32]);
+        h
+    }
+
+    /// A host that moved address keeps one record; the other system of a dual-boot box at one
+    /// address gets its own; a typed placeholder at the address is retired into the pairing,
+    /// which keeps its switches and seeds nothing.
+    #[test]
+    fn a_pairing_is_keyed_by_the_host_pin() {
+        let mut hosts = vec![paired_at("10.0.0.2", 1)];
+        hosts[0].exit_action = ExitAction::Sleep;
+        assert!(upsert_paired(&mut hosts, paired_at("10.0.0.7", 1)).is_none());
+        assert_eq!(hosts.len(), 1, "moved, not duplicated");
+        assert_eq!(
+            (hosts[0].addr.as_str(), hosts[0].exit_action),
+            ("10.0.0.7", ExitAction::Sleep)
+        );
+
+        assert!(
+            upsert_paired(&mut hosts, paired_at("10.0.0.7", 2)).is_some(),
+            "a new pin"
+        );
+        assert_eq!(hosts.len(), 2, "the sibling keeps its record");
+
+        let mut typed = KnownHost::default();
+        (typed.addr, typed.port, typed.wol_auto) = ("10.0.0.9".into(), 47_989, true);
+        typed.name = "Attic".into();
+        hosts.push(typed);
+        assert!(
+            upsert_paired(&mut hosts, paired_at("10.0.0.9", 3)).is_none(),
+            "a placeholder is no new host"
+        );
+        assert_eq!(hosts.len(), 3, "the placeholder is retired");
+        assert!(hosts.iter().any(|h| h.name == "Attic" && h.is_paired() && h.wol_auto));
+    }
+
+    /// The upsert keeps a record's ML-DSA-87 pin, and the pairing then writes its own over
+    /// every record of the host. Unpairing drops both pins.
     #[test]
     fn a_pairing_starts_the_ml_dsa_pin_over() {
         use punktfunk_core::client::PqPin;
-        let at = |pq: Option<PqPin>, paired: bool| {
-            let mut h = KnownHost {
-                shared: pf_client_core::trust::KnownHost {
-                    addr: "10.0.0.2".into(),
-                    port: 47_989,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            if paired {
-                h.set_fingerprint([0x5a; 32]);
-            }
+        let at = |pq: Option<PqPin>| {
+            let mut h = paired_at("10.0.0.2", 0x5a);
             h.set_pq(pq);
             h
         };
         let first = Some(PqPin::Confirmed([1; 32]));
-        let mut hosts = vec![at(first, true)];
-        upsert_known_host(&mut hosts, at(None, false));
-        assert_eq!(hosts[0].pq(), first, "an unpaired re-add keeps it");
+        let mut hosts = vec![at(first)];
         let second = Some(PqPin::Pending([2; 32]));
-        upsert_known_host(&mut hosts, at(second, true));
-        assert_eq!(hosts[0].pq(), second, "a re-pair writes its own");
-        upsert_known_host(&mut hosts, at(None, true));
-        assert_eq!(hosts[0].pq(), None, "a pairing with none clears it");
+        upsert_paired(&mut hosts, at(second));
+        assert_eq!(hosts[0].pq(), first, "the upsert keeps it");
+        crate::services::store::set_pq_pin(&mut hosts, [0x5a; 32], second);
+        assert_eq!(hosts[0].pq(), second, "the pairing writes its own");
 
         hosts[0].set_pq(second);
         hosts[0].unpair();

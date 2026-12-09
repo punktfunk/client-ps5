@@ -91,7 +91,7 @@ its highest refresh rate, and whether the console is on a cable or Wi-Fi.
 
 1. Launch **Punktfunk**. If your host is not listed, choose **Add host** and enter its IP
    address. Host names don't work on the console.
-2. Pick the host and pair it. Either choose **Request access — approve on the host** and click
+2. Pick the host and pair it. Either choose **Request access** and click
    **Approve** under **Devices** in the host's web console, or type a PIN from **Pair a device**
    into **PIN** and choose **Pair**. The [pairing guide](https://docs.punktfunk.unom.io/docs/pairing)
    shows the host's side.
@@ -111,7 +111,7 @@ After a stream round passes, play as you would on any client.
 
 | Press | To |
 | --- | --- |
-| Hold the touchpad click, press Cross | Open the quick menu in a stream |
+| Hold the touchpad click, press Cross | Open Quick actions in a stream |
 | Hold L1 + R1 + Options + touchpad click for one second | End the stream |
 | Hold the touchpad click, press L3 | Send Select (Back) to the host |
 | Hold the touchpad click, press R3 | Send Guide to the host |

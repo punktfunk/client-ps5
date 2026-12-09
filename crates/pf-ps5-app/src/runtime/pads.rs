@@ -149,7 +149,7 @@ impl PadRouter {
         }
     }
 
-    /// The dial opened: release what the host still holds from every pad.
+    /// The dial opened: release what the host still holds from every pad, the left stick too.
     pub fn dial_opened(&mut self, wire: &mut Vec<InputEvent>) {
         for (index, slot) in self.slots.iter_mut().enumerate() {
             if let Some(slot) = slot {
@@ -157,13 +157,20 @@ impl PadRouter {
                 for bit in BUTTONS.into_iter().filter(|b| sent & b != 0) {
                     wire.push(bit_event(bit, false, index as u8));
                 }
+                for (axis, value) in [(gamepad::AXIS_LS_X, slot.last.lx), (gamepad::AXIS_LS_Y, slot.last.ly)] {
+                    if value != 0 {
+                        wire.push(axis_event(axis, 0, index as u8));
+                    }
+                }
             }
         }
     }
 
+    /// The dial closed: the host's left stick is centred, so the next sample sends a held one.
     pub fn dial_closed(&mut self) {
         for slot in self.slots.iter_mut().flatten() {
             slot.dial.closed();
+            (slot.last.lx, slot.last.ly) = (0, 0);
         }
     }
 
@@ -328,18 +335,19 @@ fn diff(
         if was == is {
             continue;
         }
-        let left = axis == gamepad::AXIS_LS_X || axis == gamepad::AXIS_LS_Y;
-        if left && dial_open {
-            // The dial aims with the menu convention, +y down.
+        if axis == gamepad::AXIS_LS_X || axis == gamepad::AXIS_LS_Y {
+            // The dial aims with the menu convention, +y down. It follows the stick while closed
+            // too, so it opens on where the stick already is.
             let value = if axis == gamepad::AXIS_LS_Y {
                 is.saturating_neg()
             } else {
                 is
             };
-            if let Some(ev) = state.dial.left_stick(axis == gamepad::AXIS_LS_X, value, true) {
-                routed.push(Routed::Dial(ev));
+            let aim = state.dial.left_stick(axis == gamepad::AXIS_LS_X, value, dial_open);
+            if dial_open {
+                routed.extend(aim.map(Routed::Dial));
+                continue;
             }
-            continue;
         }
         wire.push(axis_event(axis, i32::from(is), pad));
     }
@@ -779,6 +787,27 @@ mod tests {
         assert!(wire.contains(&bit_event(gamepad::BTN_B, false, 0)));
         assert!(wire.contains(&axis_event(gamepad::AXIS_LS_X, 0, 0)));
         assert!(wire.contains(&axis_event(gamepad::AXIS_RT, 0, 0)));
+    }
+
+    #[test]
+    fn the_dial_takes_a_held_left_stick_from_the_host_until_it_closes() {
+        let mut r = router();
+        let t = Instant::now();
+        let held = PadSample { lx: 20_000, ..pad(0) };
+        step(&mut r, &[held], t, false);
+        let mut wire = Vec::new();
+        r.dial_opened(&mut wire);
+        assert_eq!(wire, [axis_event(gamepad::AXIS_LS_X, 0, 0)], "the host lets go");
+        let (wire, routed) = step(&mut r, &[PadSample { ly: -20_000, ..held }], t, true);
+        assert!(wire.is_empty(), "the open dial keeps the stick");
+        assert_eq!(routed.len(), 1, "it aims from both axes at once");
+        r.dial_closed();
+        let (wire, _) = step(&mut r, &[held], t, false);
+        assert_eq!(
+            wire,
+            [axis_event(gamepad::AXIS_LS_X, 20_000, 0)],
+            "the host gets it back"
+        );
     }
 
     #[test]

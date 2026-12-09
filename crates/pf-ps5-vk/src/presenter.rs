@@ -416,9 +416,9 @@ impl Display for Presenter {
 
     fn frame(&mut self, ui: &mut dyn FnMut(&skia_safe::Canvas)) -> Result<FrameReport> {
         let f = self.frame;
-        let (cmd, fence, ready, sets) = {
+        let (cmd, fence, ready) = {
             let fr = &self.frames[f];
-            (fr.cmd, fr.fence, fr.ready, fr.sets)
+            (fr.cmd, fr.fence, fr.ready)
         };
         // SAFETY: the fence belongs to this presenter; waiting only reads.
         unsafe { self.dev.device.wait_for_fences(&[fence], true, u64::MAX) }
@@ -432,9 +432,14 @@ impl Display for Presenter {
         if want_hdr != self.output.hdr && self.output.presents() {
             self.rebuild(want_hdr)?;
         }
+        // After the rebuild, which reset the pool and allocated every frame's sets anew.
+        let sets = self.frames[f].sets;
         // Waits out the last flip's vblank, so the picture taken after it is the newest by then.
         let index = self.output.acquire(ready)?;
-        let mut report = FrameReport::default();
+        let mut report = FrameReport {
+            unseen_pictures: self.slot.unseen(),
+            ..FrameReport::default()
+        };
         if self.stream.is_some() {
             if let Some(picture) = self.slot.take() {
                 if let Some(turn) = picture.turn {
@@ -565,6 +570,22 @@ impl Display for Presenter {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 buffer,
                 &region,
+            );
+            // The fence wait below orders the copy before the host read, but makes nothing visible.
+            self.dev.device.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::HOST,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[vk::BufferMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::HOST_READ)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .buffer(buffer)
+                    .size(vk::WHOLE_SIZE)],
+                &[],
             );
             self.dev.device.end_command_buffer(cmd)?;
             let fence = self.dev.device.create_fence(&vk::FenceCreateInfo::default(), None)?;

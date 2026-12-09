@@ -18,9 +18,7 @@ use punktfunk_core::client::PqPin;
 use crate::core::model::KnownHost;
 use crate::core::VERSION;
 
-pub use crate::core::model::{
-    seed_new_host_profiles, upsert_known_host, CodecPref, ExitAction, GamepadType, Persisted,
-};
+pub use crate::core::model::{seed_new_host_profiles, upsert_paired, CodecPref, ExitAction, GamepadType, Persisted};
 pub use crate::core::settings::Ps5Settings;
 pub use crate::services::paths::app_dir;
 pub use identity::{load_or_create_identity, load_or_create_pq_identity, pq_identity};
@@ -119,6 +117,24 @@ pub fn named(hosts: &[KnownHost], name: [u8; 32]) -> Option<usize> {
     hosts
         .iter()
         .position(|h| pf_client_core::trust::same_pin(&h.fp_hex, &name) == Some(true))
+}
+
+/// Stamps now as the last successful connect of each record named `name`; `false` if none is.
+pub fn touch_last_used(hosts: &mut [KnownHost], name: [u8; 32]) -> bool {
+    let name = shared::hex(name);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs());
+    let mut found = false;
+    for h in hosts
+        .iter_mut()
+        .filter(|h| pf_client_core::trust::same_pin(&h.fp_hex, &name) == Some(true))
+    {
+        h.last_used = now;
+        found = true;
+    }
+    found
 }
 
 /// The ML-DSA-87 pin held for the host named `name`.

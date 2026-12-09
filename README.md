@@ -66,7 +66,7 @@ on the same network.
 [`docs/install.md`](docs/install.md) is the full guide: the first stream, updating, removing, and
 what to do when something goes wrong.
 
-In a stream, hold the touchpad click and press Cross for the quick menu. Hold L1 + R1 + Options +
+In a stream, hold the touchpad click and press Cross for Quick actions. Hold L1 + R1 + Options +
 touchpad click for one second to end the stream. The console keeps Create and PS, so hold the
 touchpad click and press L3 for Select, or R3 for Guide.
 

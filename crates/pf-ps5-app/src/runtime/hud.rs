@@ -1,11 +1,13 @@
 //! The stats overlay: core's own lines (`hud::format`) on a dark plate, top left, refreshed once
-//! a second while it shows; and the line a stream owes about its screen at start, bottom centre.
+//! a second while it shows; and the notice pill, bottom centre: the line a stream owes about its
+//! screen at start, or why the host did not start the game.
 
 use std::time::{Duration, Instant};
 
 use pf_console_ui::theme::{Fonts, W};
 use punktfunk_core::hud::{self, HudLine, Role, StatsVerbosity};
 use punktfunk_core::quic::v2::hello::{RoleEcho, ScreenWish};
+use punktfunk_core::quic::LaunchOutcome;
 use skia_safe::{Canvas, Color4f, Paint, RRect, Rect};
 
 use crate::session::Connected;
@@ -95,7 +97,22 @@ pub(super) fn screen_line(shared: bool, wish: Option<&ScreenWish>, echo: Option<
     pf_client_core::host_text::screen_wish_line(wish, echo?.reason)
 }
 
-/// How long the start line stays up: the desktop's notice time.
+/// The line a launch verdict owes the player, as the desktop words it: the host's message in
+/// this language when this build has it, else its English. `None` when the player got the game.
+pub(super) fn launch_line(outcome: &LaunchOutcome) -> Option<String> {
+    if !outcome.kind.needs_telling() || (outcome.message.is_empty() && outcome.message_id.is_empty()) {
+        return None;
+    }
+    let params: Vec<(&str, &str)> = outcome
+        .message_params
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let said = pf_client_core::host_text::word(&outcome.message_id, &params, &outcome.message);
+    (!said.is_empty()).then_some(said)
+}
+
+/// How long a notice stays up: the desktop's notice time.
 pub(super) const NOTICE_FOR: Duration = Duration::from_secs(6);
 
 /// One line on a pill, bottom centre, over the picture.

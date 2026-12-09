@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pf_client_core::display_targets::{Pick, Targets};
+use pf_client_core::library::GameOverrides;
 use pf_console_ui::{
     ConsoleCmd, ConsoleHandles, HostAction, HostRow, LibraryGame, LibraryPhase, PairPhase, PairStatus, RequestKey,
     SpeedPhase, Stale, WakeStatus,
@@ -43,6 +44,10 @@ const SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// document and allocating a `Vec<HostRow>` — sixty times a second on a console, for a
 /// list that only changes when mDNS says so. Input is still handled every frame.
 const SERVICE_EVERY: Duration = Duration::from_millis(100);
+
+/// How long an advert counts after it was last heard: discovery re-asks at least every
+/// `QUERY_MAX`, and a live host answers each time, so three missed answers mean it left.
+const ADVERT_FOR: Duration = Duration::from_secs(3 * crate::services::discovery::QUERY_MAX.as_secs());
 
 /// The wake loop's budget and cadence — the desktop's, so a host woken from the console and from a
 /// laptop give up at the same moment.
@@ -104,8 +109,8 @@ pub(crate) struct Service {
     identity: (String, String),
     /// `None` if the mDNS daemon would not start — the carousel then shows saved hosts only.
     discovery: Option<Discovery>,
-    /// Live adverts, one per `addr:port`.
-    discovered: Vec<DiscoveredHost>,
+    /// Live adverts, one per `addr:port`, each with when it was last heard.
+    discovered: Vec<(DiscoveredHost, Instant)>,
     /// Row key → last probe answer, and what that host offers. Both survive a sweep so a pip
     /// does not blink off while the next round runs.
     reachable: HashMap<String, bool>,
@@ -126,6 +131,8 @@ pub(crate) struct Service {
     rows_dirty: bool,
     /// The library fetch in flight and the `FetchLibrary` it answers.
     games: Option<(RequestKey, Receiver<GamesLoaded>)>,
+    /// The pin of the host whose library loaded last, and what that host set per game id.
+    overrides: (String, HashMap<String, GameOverrides>),
     /// Covers as they arrive, encoded — see [`spawn_art`].
     art: Option<ArtReceiver>,
     pair: Option<Receiver<PairOutcome>>,
@@ -164,6 +171,7 @@ impl Service {
             rows_revision: None,
             rows_dirty: true,
             games: None,
+            overrides: (String::new(), HashMap::new()),
             art: None,
             pair: None,
             pair_cancel: None,
@@ -200,11 +208,21 @@ impl Service {
         if let Some(discovery) = &mut self.discovery {
             for host in discovery.poll() {
                 self.rows_dirty = true;
+                self.store.edit(|state| {
+                    let mut changed = false;
+                    for h in state.known_hosts.iter_mut().filter(|h| same_host(h, &host)) {
+                        changed |= learn_advert(h, &host);
+                    }
+                    changed
+                });
                 self.discovered
-                    .retain(|d| !(d.addr == host.addr && d.port == host.port));
-                self.discovered.push(host);
+                    .retain(|(d, _)| !(d.addr == host.addr && d.port == host.port));
+                self.discovered.push((host, Instant::now()));
             }
         }
+        let heard = self.discovered.len();
+        self.discovered.retain(|(_, at)| at.elapsed() < ADVERT_FOR);
+        self.rows_dirty |= self.discovered.len() != heard;
         self.drain_sweep();
         self.drain_games();
         self.drain_art();
@@ -217,6 +235,11 @@ impl Service {
         if self.last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
             self.start_sweep();
         }
+    }
+
+    /// The adverts heard within [`ADVERT_FOR`].
+    fn adverts(&self) -> impl Iterator<Item = &DiscoveredHost> {
+        self.discovered.iter().map(|(d, _)| d)
     }
 
     /// Hands the shell fresh rows when an input changed: the document (its revision, bumped by
@@ -249,10 +272,10 @@ impl Service {
 
     // ---- the models the shell reads ---------------------------------------------------
 
-    /// The home carousel: saved hosts by name (the record keeps no launch history), each
-    /// followed by its pinned profile cards, then discovered-but-unsaved ones. A pinned card
-    /// shares its host's live state; its key rides the profile id behind a NUL, as the
-    /// desktop's does.
+    /// The home carousel: saved hosts in the order they were added, which the shell sorts by
+    /// the player's pick, each followed by its pinned profile cards, then discovered ones. A
+    /// pinned card shares its host's live state; its key rides the profile id behind a NUL, as
+    /// the desktop's does.
     // Inputs: persisted hosts/profiles, adverts, reachability, rights, screens.
     // Store revision and rows_dirty gate updates; game arrivals affect no row fields.
     fn rows(&self) -> Vec<HostRow> {
@@ -261,7 +284,7 @@ impl Service {
             version: pf_client_core::presets::PRESETS_VERSION,
             presets: state.profiles.clone(),
         };
-        let mut hosts: Vec<(HostRow, Vec<HostRow>)> = state
+        let hosts: Vec<(HostRow, Vec<HostRow>)> = state
             .known_hosts
             .iter()
             .map(|h| {
@@ -280,14 +303,12 @@ impl Service {
                 (row, pins)
             })
             .collect();
-        hosts.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
         let mut saved: Vec<HostRow> = hosts
             .into_iter()
             .flat_map(|(row, pins)| std::iter::once(row).chain(pins))
             .collect();
         let mut extra: Vec<HostRow> = self
-            .discovered
-            .iter()
+            .adverts()
             .filter(|d| !state.known_hosts.iter().any(|h| same_host(h, d)))
             .map(discovered_row)
             .collect();
@@ -296,16 +317,18 @@ impl Service {
         saved
     }
 
-    /// The row for the host the document last had selected, if it is still known and paired —
-    /// what the console enters on.
-    pub(crate) fn selected_row(&self) -> Option<HostRow> {
+    /// The row of the paired host named `name`: where the menu re-enters after its stream.
+    pub(crate) fn row_named(&self, name: [u8; 32]) -> Option<HostRow> {
         let state = self.store.snapshot();
-        let (host, port) = state.selected_host.clone()?;
-        let known = state
-            .known_hosts
-            .iter()
-            .find(|h| h.addr == host && h.port == port && h.is_paired())?;
-        Some(self.saved_row(known))
+        let known = &state.known_hosts[store::named(&state.known_hosts, name)?];
+        known.is_paired().then(|| self.saved_row(known))
+    }
+
+    /// The row of the paired host at `i` in the document: where Start in opens.
+    pub(crate) fn saved_row_at(&self, i: usize) -> Option<HostRow> {
+        let state = self.store.snapshot();
+        let known = state.known_hosts.get(i)?;
+        known.is_paired().then(|| self.saved_row(known))
     }
 
     /// The row for a paired host by address, for a scripted run. `port` `None` takes the first.
@@ -320,7 +343,7 @@ impl Service {
 
     fn saved_row(&self, h: &KnownHost) -> HostRow {
         let key = shared::known_host_key(h);
-        let advert = self.discovered.iter().find(|d| same_host(h, d));
+        let advert = self.adverts().find(|d| same_host(h, d));
         let online = advert.is_some() || self.reachable.get(&key).copied().unwrap_or(false);
         HostRow {
             // The store record's own id, which is what the shell's default host names.
@@ -349,8 +372,7 @@ impl Service {
             // This client has no per-host clipboard flag; see `ConsoleCmd::SetClipboard`.
             clipboard_sync: false,
             keep_addr: h.keep_addr,
-            // No launch history on the record: ordering by name rather than a recency it lacks.
-            last_used: None,
+            last_used: h.last_used,
             os: advert
                 .filter(|d| !d.os.is_empty())
                 .map_or_else(|| h.os.clone(), |d| d.os.clone()),
@@ -608,6 +630,9 @@ impl Service {
                 return false;
             };
             state.known_hosts[i].unpair();
+            // An unpaired host opens no library, so it is no default either.
+            let id = state.known_hosts[i].id.clone();
+            pf_client_core::start::clear_default(&mut state.settings, id.as_deref());
             true
         });
     }
@@ -651,6 +676,15 @@ impl Service {
 
     // ---- library -----------------------------------------------------------------------
 
+    /// What the host named `fp_hex` set for `game`, from its library as this menu loaded it.
+    pub(crate) fn game_overrides(&self, fp_hex: &str, game: &str) -> Option<GameOverrides> {
+        let (host, games) = &self.overrides;
+        if pf_client_core::trust::same_pin(host, fp_hex) != Some(true) {
+            return None;
+        }
+        games.get(game).cloned()
+    }
+
     /// Answers under `req`: the model drops a list or phase for any fetch but the one the shell
     /// is on. A row with no name asks on P-256, unpinned.
     fn fetch_library(&mut self, addr: &str, port: u16, mgmt: u16, fp_hex: &str, req: RequestKey) {
@@ -690,6 +724,13 @@ impl Service {
             }
         };
         self.note_reachable(&loaded.host, loaded.port, true);
+        self.overrides = (
+            loaded.fingerprint.map(shared::hex).unwrap_or_default(),
+            games
+                .iter()
+                .filter_map(|g| Some((g.id.clone(), g.overrides.clone()?)))
+                .collect(),
+        );
         self.handles.library.set_games(&req, to_model(&games));
         self.handles.library.set_stale(Stale::No);
         self.art = Some(spawn_art(
@@ -717,14 +758,21 @@ impl Service {
 
     // ---- pairing -----------------------------------------------------------------------
 
-    /// What a new record learns from the row and the advert: name, management port, MACs, OS.
+    /// What a new record learns at `addr:port`: the name of the saved record there that the
+    /// advert names (with no advert, an unpinned placeholder's), else the advert's, then the
+    /// advert's management port, MACs and OS.
     fn advert_facts(&self, addr: &str, port: u16) -> (String, Option<u16>, Vec<String>, String) {
-        let name = self
-            .rows()
-            .into_iter()
-            .find(|r| r.addr == addr && r.port == port)
-            .map_or_else(|| addr.to_string(), |r| r.name);
-        let advert = self.discovered.iter().find(|d| d.addr == addr && d.port == port);
+        let advert = self.adverts().find(|d| d.addr == addr && d.port == port);
+        let state = self.store.snapshot();
+        let saved = state
+            .known_hosts
+            .iter()
+            .find(|h| h.addr == addr && h.port == port && advert.map_or(h.fp_hex.is_empty(), |d| same_host(h, d)));
+        let name = saved
+            .map(|h| h.name.clone())
+            .filter(|n| !n.is_empty())
+            .or_else(|| advert.map(|d| d.name.clone()))
+            .unwrap_or_else(|| addr.to_string());
         let (mgmt_port, mac, os) = advert.map_or_else(
             || (None, Vec::new(), String::new()),
             |d| (d.mgmt_port, d.mac.clone(), d.os.clone()),
@@ -793,8 +841,8 @@ impl Service {
     fn remember_paired(&mut self, outcome: PairOutcome, paired: PairedHost) -> String {
         let key = shared::host_key(&shared::hex(paired.host), &outcome.addr, outcome.port);
         self.store.edit(|state| {
-            // Only reaches a genuinely new host — `upsert_known_host` keeps an existing
-            // record's bindings and collections.
+            // Bindings and collections stay with the record holding this pin, or ride over from
+            // a placeholder at the address: `upsert_paired` carries them.
             let mut record = KnownHost {
                 shared: pf_client_core::trust::KnownHost {
                     name: outcome.name,
@@ -808,7 +856,7 @@ impl Service {
                 ..KnownHost::default()
             };
             record.set_fingerprint(paired.host);
-            if let Some(fresh) = store::upsert_known_host(&mut state.known_hosts, record) {
+            if let Some(fresh) = store::upsert_paired(&mut state.known_hosts, record) {
                 store::seed_new_host_profiles(fresh, &mut state.profiles);
             }
             store::set_pq_pin(&mut state.known_hosts, paired.host, paired.pq);
@@ -877,15 +925,10 @@ impl Service {
             let Some(i) = shared::find_known(&state.known_hosts, key) else {
                 return false;
             };
-            gone = Some(state.known_hosts.remove(i));
-            // A host the list no longer shows must not stay selected.
-            if state
-                .selected_host
-                .as_ref()
-                .is_some_and(|(h, p)| gone.as_ref().is_some_and(|g| g.addr == *h && g.port == *p))
-            {
-                state.selected_host = None;
-            }
+            let removed = state.known_hosts.remove(i);
+            // A host the list no longer shows must not stay the default.
+            pf_client_core::start::clear_default(&mut state.settings, removed.id.as_deref());
+            gone = Some(removed);
             true
         });
         let Some(gone) = gone else {
@@ -1000,7 +1043,7 @@ impl Service {
     /// Whether this host answered its last check. Unknown counts as down: a host that has never
     /// been probed must not cost the exit budget on a connection that cannot complete.
     pub(crate) fn is_online(&self, h: &KnownHost) -> bool {
-        self.discovered.iter().any(|d| same_host(h, d))
+        self.adverts().any(|d| same_host(h, d))
             || self.reachable.get(&shared::known_host_key(h)).copied().unwrap_or(false)
     }
 
@@ -1149,8 +1192,9 @@ impl Service {
                         );
                     }
                     Err(e) => {
-                        tracing::warn!("console: speed test on {host_name} failed: {e}");
-                        console.advance_speed(&key, SpeedPhase::Failed(crate::core::errors::friendly(&e)));
+                        tracing::warn!("console: speed test on {host_name} failed: {e:#}");
+                        let why = crate::core::errors::friendly(&e, pf_l10n::client::speedtest_start_failed());
+                        console.advance_speed(&key, SpeedPhase::Failed(why));
                     }
                 }
             })
@@ -1164,15 +1208,29 @@ fn pq_offer() -> Option<(&'static str, &'static str)> {
     store::pq_identity().map(|pq| (pq.0.as_str(), pq.1.as_str()))
 }
 
-/// Whether a saved record and a live advert are the same host.
-///
-/// A function rather than the comparison written out at each of its three call sites: the two
-/// types carry the address under different names (`KnownHost::host`, `DiscoveredHost::addr`),
-/// and inline that mismatch reads as a copy-paste slip to a human and to clippy alike.
+/// Whether a saved record and a live advert are the same host: one address, and no pin on
+/// either side that names another host. A dual-boot box's two systems share the address.
 fn same_host(h: &KnownHost, d: &DiscoveredHost) -> bool {
-    // Compared as pairs, not as two `&&`-ed equalities: with the address fields spelled
-    // differently on the two types, that shape reads as a typo to `suspicious_operation_groupings`.
-    (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port)
+    (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port) && h.names(&d.fp_hex, "") != Some(false)
+}
+
+/// Copies what an advert carries onto the saved record of its host; `true` if anything changed.
+/// It teaches a wake MAC but never replaces one: anything on the LAN can claim a host's address.
+fn learn_advert(h: &mut KnownHost, d: &DiscoveredHost) -> bool {
+    let mut changed = false;
+    if h.mac.is_empty() && !d.mac.is_empty() {
+        h.mac.clone_from(&d.mac);
+        changed = true;
+    }
+    if !d.os.is_empty() && h.os != d.os {
+        h.os.clone_from(&d.os);
+        changed = true;
+    }
+    if d.mgmt_port.is_some_and(|p| p != 0) && h.mgmt_port != d.mgmt_port {
+        h.mgmt_port = d.mgmt_port;
+        changed = true;
+    }
+    changed
 }
 
 /// The two power rows this client renders, from the rights the host reported.
@@ -1428,8 +1486,7 @@ fn to_model(games: &[GameEntry]) -> Vec<LibraryGame> {
             endable: false,
             // Plugin installs ride on the desktop's catalog; this one lists installed titles.
             install: None,
-            // Host per-title settings ride on the desktop's catalog, as `install` does.
-            overrides: None,
+            overrides: g.overrides.clone(),
         })
         .collect()
 }

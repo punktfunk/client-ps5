@@ -31,6 +31,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           prerelease: true
+          fail_on_unmatched_files: true
           body: |
             Install: download `PPSA99724.zip` and follow [`docs/install.md`](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/install.md).
 

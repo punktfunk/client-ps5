@@ -35,8 +35,10 @@ use crate::session::{Connected, InputSender};
 const INPUT_PERIOD: Duration = Duration::from_millis(4);
 /// Feedback events handled per input tick, so a flood cannot starve the pads.
 const FEEDBACK_BUDGET: usize = 32;
-/// Redials after a lost link, and how long each may take.
+/// Redials in a row after a lost link.
 const RECONNECTS: u32 = 3;
+/// A stream that held this long counts its redials from zero again.
+const STEADY: Duration = Duration::from_secs(60);
 /// Backspace and Return on the host's keyboard.
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
@@ -226,31 +228,35 @@ enum Next {
     Redial,
 }
 
-/// Runs one launch until it ends, redialling a lost link.
+/// Runs one launch until it ends, redialling a lost link up to [`RECONNECTS`] times in a row.
 pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     let ConnectOutcome {
         connected,
         mut target,
         settings,
-        exit_plan,
     } = launch;
     let mut connected = match connected {
         Ok(c) => c,
         Err(e) => {
-            let why = crate::core::errors::friendly(&e);
             tracing::warn!("connect failed: {e:#}");
-            return end_test_run(app, false, &why).unwrap_or(StreamOutcome::ReturnToMenu(Some(why)));
+            if let Some(quit) = end_test_run(app, false, &format!("{e:#}")) {
+                return quit;
+            }
+            let why = crate::core::errors::friendly(&e, pf_l10n::client::dial_stream_start_failed());
+            return StreamOutcome::ReturnToMenu(Some(why));
         }
     };
     let mut redials = 0;
     loop {
-        match stream(app, &connected, &settings, &target) {
+        let began = Instant::now();
+        let next = stream(app, &connected, &settings, &target);
+        if began.elapsed() >= STEADY {
+            redials = 0;
+        }
+        match next {
             Next::End(outcome) => {
                 super::teardown(connected);
-                return match outcome {
-                    StreamOutcome::Quit(_) => StreamOutcome::Quit(exit_plan),
-                    other => other,
-                };
+                return outcome;
             }
             Next::Redial if redials < RECONNECTS => {
                 redials += 1;
@@ -362,11 +368,14 @@ fn stream(
     app.display.set_stream(true, Fit::Contain);
 
     let client = connected.client();
-    let notice = hud::screen_line(
+    // One notice at a time, each up for NOTICE_FOR: the screen line, then any launch verdict.
+    let mut notice = hud::screen_line(
         client.screen() == Some(&ScreenEcho::Shared),
         ScreenWish::parse(&settings.host_screen).as_ref(),
         client.role(),
-    );
+    )
+    .map(|line| (line, Instant::now()));
+    let mut launch_told = None;
 
     let started = Instant::now();
     let mut last_elapsed = Duration::ZERO;
@@ -405,6 +414,18 @@ fn stream(
                 .to
                 .send(if open { ToInput::DialOpened } else { ToInput::DialClosed });
         }
+        let launch = client.launch_outcome();
+        if launch.is_some() && launch != launch_told {
+            if let Some(line) = launch.as_ref().and_then(hud::launch_line) {
+                notice = Some((line, Instant::now()));
+            }
+            launch_told = launch;
+        }
+        if connected.stats.decoder_dead.load(Ordering::Relaxed) {
+            break Next::End(StreamOutcome::ReturnToMenu(Some(
+                pf_l10n::client::ended_unexpected().into(),
+            )));
+        }
         if connected.is_session_ended() {
             tracing::info!("session ended: {:?}", connected.end_reason());
             break if connected.end_reason() == PunktfunkEndReason::Lost {
@@ -435,7 +456,7 @@ fn stream(
             let result = app.display.frame(&mut |canvas| {
                 if let Some(fonts) = &fonts {
                     hud.draw(canvas, fonts, scale);
-                    if let Some(text) = notice.as_deref().filter(|_| started.elapsed() < hud::NOTICE_FOR) {
+                    if let Some((text, _)) = notice.as_ref().filter(|(_, at)| at.elapsed() < hud::NOTICE_FOR) {
                         hud::draw_notice(canvas, fonts, text, (width, height), scale);
                     }
                     ring.render(canvas, &ui, width, height, scale, fonts, dt);
@@ -465,6 +486,13 @@ fn stream(
         last_elapsed = elapsed;
     };
 
+    tracing::info!(
+        "stream: {} pictures shown, {} replaced unseen, {} missed vblanks in {} frames",
+        perf.pictures,
+        perf.unseen,
+        perf.missed,
+        perf.frames
+    );
     app.display.set_stream(false, Fit::Contain);
     connected.set_hud_enabled(false);
     app.pads = input.stop();
@@ -631,6 +659,7 @@ struct StreamPerf {
     frames: u64,
     missed: u64,
     pictures: u64,
+    unseen: u64,
     decode_to_present_us: Vec<u32>,
 }
 
@@ -639,6 +668,7 @@ impl StreamPerf {
         self.frames += 1;
         self.missed += u64::from(report.missed);
         self.pictures += u64::from(report.new_picture);
+        self.unseen += u64::from(report.unseen_pictures);
         if let Some(us) = report.decode_to_present_us {
             if self.decode_to_present_us.len() < 1 << 16 {
                 self.decode_to_present_us.push(us);
@@ -654,6 +684,7 @@ impl StreamPerf {
             "frames": self.frames,
             "missed_vblanks": self.missed,
             "new_pictures": self.pictures,
+            "unseen_pictures": self.unseen,
             "decode_to_present_us": { "p50": pct(50), "p95": pct(95), "p99": pct(99), "n": sorted.len() },
             "frames_dropped": connected.client().frames_dropped(),
             "rtt_us": connected.client().rtt_us(),
@@ -690,14 +721,14 @@ fn test_run_step(
     }
     let ok = perf.pictures > 0;
     run.finish(app, ok, &format!("{} pictures over {}s", perf.pictures, run.seconds));
-    Some(Next::End(StreamOutcome::Quit(None)))
+    Some(Next::End(StreamOutcome::Quit))
 }
 
 /// A failed connect in a stream scenario ends the run with its reason.
 fn end_test_run(app: &mut App, ok: bool, detail: &str) -> Option<StreamOutcome> {
     let run = app.test_run.take().filter(|r| r.scenario == Scenario::Stream)?;
     run.finish(app, ok, detail);
-    Some(StreamOutcome::Quit(None))
+    Some(StreamOutcome::Quit)
 }
 
 fn lane_name(codec: u8) -> &'static str {

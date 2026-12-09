@@ -68,7 +68,6 @@ pub(super) struct ConnectOutcome {
     /// What was dialled, so a lost link can be dialled again.
     pub target: ConnectTarget,
     pub settings: store::Settings,
-    pub exit_plan: Option<ExitPlan>,
 }
 
 /// The mode to ask for: the document's explicit pick, or the console's own output where it
@@ -108,7 +107,11 @@ pub(super) fn spawn(
     std::thread::Builder::new()
         .name("pf-connect".into())
         .spawn(move || {
-            let mode = stream_mode(&settings, native);
+            let mut mode = stream_mode(&settings, native);
+            if let Some(o) = &target.overrides {
+                let max = punktfunk_core::render_scale::max_dimension(&settings.codec);
+                mode = punktfunk_core::game_overrides::fit(mode, native, o, max);
+            }
             tracing::info!("requesting {}x{}@{}", mode.width, mode.height, mode.refresh_hz);
             session::connect(
                 &session::ConnectParams {
@@ -158,6 +161,8 @@ pub(super) struct Launch {
     pub launch: Option<String>,
     pub preset: Option<String>,
     pub profile: Option<String>,
+    /// What the host set for the game, from the library it was picked in.
+    pub overrides: Option<pf_client_core::library::GameOverrides>,
 }
 
 /// A connect in flight with what it dialled and the session settings.
@@ -176,6 +181,7 @@ pub(super) fn start(
     let target = target_of(&state, want)?;
     let mut settings = shared::launch_settings(
         &state,
+        &want.fp_hex,
         &want.addr,
         want.port,
         want.launch.as_deref(),
@@ -195,6 +201,9 @@ pub(super) fn start(
             settings.hdr_enabled,
         );
     }
+    if let Some(o) = &target.overrides {
+        settings.apply_game_overrides(o);
+    }
     // "Automatic" mirrors the pad in hand, which on this console is a DualSense.
     if settings.gamepad_type() == GamepadType::Auto {
         settings.set_gamepad_type(GamepadType::DualSense);
@@ -205,10 +214,7 @@ pub(super) fn start(
 
 /// What `want` dials: the saved record's name and ML-DSA-87 pin, else the name the row carries.
 fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
-    let known = state
-        .known_hosts
-        .iter()
-        .find(|h| h.addr == want.addr && h.port == want.port);
+    let known = shared::record_for(&state.known_hosts, &want.fp_hex, &want.addr, want.port);
     let fingerprint = known
         .and_then(crate::core::model::KnownHost::fingerprint)
         .or_else(|| shared::parse_fp(&want.fp_hex))
@@ -221,19 +227,19 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
         saved: store::named(&state.known_hosts, fingerprint).is_some(),
         launch: want.launch.clone(),
         profile: want.profile.clone(),
+        overrides: want.overrides.clone(),
     })
 }
 
-/// What to do to the selected host on the way out: only a host that answered its last
-/// reachability check, since a host already down costs the whole budget. The plan names the
+/// What to do on the way out to `host`, the one streamed last: only a host that answered its
+/// last reachability check, since a host already down costs the whole budget. The plan names the
 /// host; its certificates are read when it runs, so a pin a later dial kept is used.
-pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Option<ExitPlan> {
+pub(super) fn exit_plan(service: &Service, identity: &(String, String), host: Option<[u8; 32]>) -> Option<ExitPlan> {
     let state = service.store.snapshot();
-    let (host, port) = state.selected_host.clone()?;
-    let known = state.known_hosts.iter().find(|h| h.addr == host && h.port == port)?;
+    let known = &state.known_hosts[store::named(&state.known_hosts, host?)?];
     known.exit_action.action_id()?;
     if !service.is_online(known) {
-        tracing::debug!("exit action skipped: {host} was not reachable");
+        tracing::debug!("exit action skipped: {} was not reachable", known.addr);
         return None;
     }
     Some(ExitPlan {
@@ -249,7 +255,8 @@ pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Optio
 mod tests {
     use super::*;
 
-    /// A launch dials the saved record's name with the ML-DSA-87 pin it holds.
+    /// A launch dials the saved record's name with the ML-DSA-87 pin it holds. A row with
+    /// another pin at that address is another host: a dual-boot box's other system.
     #[test]
     fn a_target_carries_the_records_pin() {
         let mut state = Persisted::default();
@@ -258,21 +265,23 @@ mod tests {
         host.set_fingerprint([1; 32]);
         host.set_pq(Some(PqPin::Confirmed([2; 32])));
         state.known_hosts.push(host);
-        let want = |addr: &str| Launch {
+        let want = |addr: &str, fp: [u8; 32]| Launch {
             addr: addr.into(),
             port: 9777,
-            fp_hex: shared::hex([3; 32]),
+            fp_hex: shared::hex(fp),
             launch: None,
             preset: None,
             profile: None,
+            overrides: None,
         };
-        let target = target_of(&state, &want("10.0.0.2")).unwrap();
+        let target = target_of(&state, &want("10.0.0.7", [1; 32])).unwrap();
         assert_eq!(
             (target.fingerprint, target.pq, target.saved),
-            ([1; 32], Some(PqPin::Confirmed([2; 32])), true)
+            ([1; 32], Some(PqPin::Confirmed([2; 32])), true),
+            "found by its pin, wherever the row says it is"
         );
-        let unsaved = target_of(&state, &want("10.0.0.9")).unwrap();
-        assert_eq!((unsaved.fingerprint, unsaved.pq, unsaved.saved), ([3; 32], None, false));
+        let sibling = target_of(&state, &want("10.0.0.2", [3; 32])).unwrap();
+        assert_eq!((sibling.fingerprint, sibling.pq, sibling.saved), ([3; 32], None, false));
     }
 
     /// "Native" (0) dials the console's output; an explicit pick dials itself.

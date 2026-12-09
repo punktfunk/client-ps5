@@ -130,9 +130,42 @@ enum Upload {
     },
 }
 
+/// One frame slot: the direct memory the decoder writes and the buffer the GPU copy reads it
+/// through. The buffer and its memory go before the mapping they may import.
 struct FrameSlot {
+    dev: Arc<GpuDevice>,
     mem: Direct,
     upload: Upload,
+}
+
+impl Drop for FrameSlot {
+    fn drop(&mut self) {
+        let (Upload::Imported { buffer, memory } | Upload::Staged { buffer, memory, .. }) = self.upload;
+        // SAFETY: no copy reads the buffer any more: `Decoder` idles the device before its
+        // slots drop, and a slot dropped inside `Decoder::new` never had a copy submitted.
+        unsafe {
+            self.dev.device.destroy_buffer(buffer, None);
+            self.dev.device.free_memory(memory, None);
+        }
+    }
+}
+
+/// Runs its closure on drop unless [`Undo::keep`] took it. `Decoder::new` gives back what the
+/// console holds when a later step fails; locals drop in reverse, so before the memory it uses.
+struct Undo<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Undo<F> {
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for Undo<F> {
+    fn drop(&mut self) {
+        if let Some(undo) = self.0.take() {
+            undo();
+        }
+    }
 }
 
 /// The device-local planes one picture is copied into.
@@ -336,8 +369,9 @@ impl Decoder {
         // (0x811d0302), and console titles size it 2176 (H.264's 16-row macroblocks fit 2160).
         let align = if codec_type == CODEC_HEVC { 32 } else { 16 };
         let coded_height = spec.height.div_ceil(align) * align;
-        // SAFETY: every out-parameter is a local; memory handed to the decoder is owned by the
-        // returned `Decoder`, which deletes the decoder before dropping it.
+        // SAFETY: every out-parameter is a local. Memory handed to the queue and the decoder is
+        // owned by the returned `Decoder`, which deletes both first; on an early return the two
+        // `Undo` guards, declared after that memory, give them back before it drops.
         unsafe {
             let mut cm = Videodec2ComputeMemory::new();
             check(sceVideodec2QueryComputeMemoryInfo(&mut cm), "query compute memory")?;
@@ -349,6 +383,9 @@ impl Decoder {
                 sceVideodec2AllocateComputeQueue(&Videodec2ComputeConfig::new(), &cm, &mut queue),
                 "allocate compute queue",
             )?;
+            let release_queue = Undo(Some(move || {
+                let _ = sceVideodec2ReleaseComputeQueue(queue);
+            }));
             let mut cfg = Videodec2DecoderConfig::new();
             cfg.resource_type = RESOURCE_COMPUTE;
             cfg.codec_type = codec_type;
@@ -396,13 +433,20 @@ impl Decoder {
             }
             let mut decoder = std::ptr::null_mut();
             check(sceVideodec2CreateDecoder(&cfg, &mem, &mut decoder), "create decoder")?;
+            let delete_decoder = Undo(Some(move || {
+                let _ = sceVideodec2DeleteDecoder(decoder);
+            }));
             let frame_len = page_align(mem.max_frame_size as usize);
             let input = Direct::new(INPUT_SLOT_BYTES, PROT_CPU_W_GPU_RW)?;
             let mut frames = Vec::with_capacity(FRAME_SLOTS);
             for _ in 0..FRAME_SLOTS {
                 let slot = Direct::new(frame_len, PROT_CPU_W_GPU_RW)?;
                 let upload = upload_for(&dev, &slot)?;
-                frames.push(FrameSlot { mem: slot, upload });
+                frames.push(FrameSlot {
+                    dev: dev.clone(),
+                    mem: slot,
+                    upload,
+                });
             }
             check(sceVideodec2Reset(decoder), "reset")?;
             let pool = dev.device.create_command_pool(
@@ -411,17 +455,26 @@ impl Decoder {
                     .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
                 None,
             )?;
+            let pool_dev = dev.clone();
+            let destroy_pool = Undo(Some(move || pool_dev.device.destroy_command_pool(pool, None)));
             let cmds = dev.device.allocate_command_buffers(
                 &vk::CommandBufferAllocateInfo::default()
                     .command_pool(pool)
                     .level(vk::CommandBufferLevel::PRIMARY)
                     .command_buffer_count(COPIES as u32),
             )?;
-            let mut copies = Vec::with_capacity(COPIES);
+            let mut copies: Vec<PlaneCopy> = Vec::with_capacity(COPIES);
             for cmd in cmds {
+                let fence = match dev.device.create_fence(&vk::FenceCreateInfo::default(), None) {
+                    Ok(fence) => fence,
+                    Err(e) => {
+                        copies.iter().for_each(|c| dev.device.destroy_fence(c.fence, None));
+                        return Err(e.into());
+                    }
+                };
                 copies.push(PlaneCopy {
                     cmd,
-                    fence: dev.device.create_fence(&vk::FenceCreateInfo::default(), None)?,
+                    fence,
                     reading: None,
                 });
             }
@@ -437,6 +490,9 @@ impl Decoder {
                 cfg.max_dpb_frames,
                 if imported { "imported (step 2)" } else { "staged (step 3)" }
             );
+            destroy_pool.keep();
+            delete_decoder.keep();
+            release_queue.keep();
             Ok(Self {
                 dev,
                 decoder,
@@ -532,9 +588,10 @@ impl Decoder {
     }
 
     /// Waits for copy `i` to finish, if it is in flight, and frees its command buffer and slot.
+    /// A copy that outlasts the wait stays in flight, so the next call waits for it again.
     fn wait_copy(&mut self, i: usize) -> Result<()> {
         let c = &mut self.copies[i];
-        if c.reading.take().is_some() {
+        if c.reading.is_some() {
             // SAFETY: the fence is this decoder's and was submitted with copy `i`.
             unsafe {
                 self.dev
@@ -543,6 +600,7 @@ impl Decoder {
                     .context("plane copy")?;
                 self.dev.device.reset_fences(&[c.fence])?;
             }
+            c.reading = None;
         }
         Ok(())
     }
@@ -609,6 +667,14 @@ impl Decoder {
         let coded_h = out.height;
         let y_bytes = pitch_bytes * coded_h as usize;
         let uv_bytes = pitch_bytes * (coded_h as usize).div_ceil(2);
+        // Both copies below read `y_bytes + uv_bytes` from the slot.
+        let slot_len = self.frames[index].mem.len;
+        if y_bytes + uv_bytes > slot_len {
+            bail!(
+                "picture of {} bytes exceeds the {slot_len}-byte frame slot",
+                y_bytes + uv_bytes
+            );
+        }
         let Some(planes) = self.free_planes(out.width, coded_h)? else {
             tracing::warn!("videodec2: every plane set is still on screen — skipping this picture");
             return Ok(None);
@@ -616,8 +682,8 @@ impl Decoder {
         let buffer = match &self.frames[index].upload {
             Upload::Imported { buffer, .. } => *buffer,
             Upload::Staged { buffer, ptr, .. } => {
-                // SAFETY: the staging buffer maps at least the slot's length; the decoder finished
-                // writing the slot before Decode returned.
+                // SAFETY: the staging buffer maps the slot's length and the copy stays inside it
+                // (checked above); the decoder finished writing the slot before Decode returned.
                 unsafe {
                     std::ptr::copy_nonoverlapping(self.frames[index].mem.addr.cast::<u8>(), *ptr, y_bytes + uv_bytes);
                 }
@@ -743,7 +809,8 @@ fn import(dev: &GpuDevice, slot: &Direct) -> Result<Upload> {
     .result()?;
     let mut external = vk::ExternalMemoryBufferCreateInfo::default()
         .handle_types(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT);
-    // SAFETY: builders are locals; the buffer and memory are destroyed with the frame slot.
+    // SAFETY: builders are locals; the buffer and memory are destroyed with the frame slot, or
+    // here when the import fails, since the caller then stages instead.
     unsafe {
         let buffer = dev.device.create_buffer(
             &vk::BufferCreateInfo::default()
@@ -754,24 +821,36 @@ fn import(dev: &GpuDevice, slot: &Direct) -> Result<Upload> {
             None,
         )?;
         let req = dev.device.get_buffer_memory_requirements(buffer);
-        let index = dev
+        let imported = dev
             .memory_type(
                 req.memory_type_bits & props.memory_type_bits,
                 vk::MemoryPropertyFlags::empty(),
             )
-            .ok_or_else(|| anyhow!("no memory type takes the host pointer"))?;
-        let mut import = vk::ImportMemoryHostPointerInfoEXT::default()
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT)
-            .host_pointer(slot.addr);
-        let memory = dev.device.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(slot.len as u64)
-                .memory_type_index(index)
-                .push_next(&mut import),
-            None,
-        )?;
-        dev.device.bind_buffer_memory(buffer, memory, 0)?;
-        Ok(Upload::Imported { buffer, memory })
+            .ok_or_else(|| anyhow!("no memory type takes the host pointer"))
+            .and_then(|index| {
+                let mut import = vk::ImportMemoryHostPointerInfoEXT::default()
+                    .handle_type(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT)
+                    .host_pointer(slot.addr);
+                let memory = dev.device.allocate_memory(
+                    &vk::MemoryAllocateInfo::default()
+                        .allocation_size(slot.len as u64)
+                        .memory_type_index(index)
+                        .push_next(&mut import),
+                    None,
+                )?;
+                if let Err(e) = dev.device.bind_buffer_memory(buffer, memory, 0) {
+                    dev.device.free_memory(memory, None);
+                    return Err(e.into());
+                }
+                Ok(memory)
+            });
+        match imported {
+            Ok(memory) => Ok(Upload::Imported { buffer, memory }),
+            Err(e) => {
+                dev.device.destroy_buffer(buffer, None);
+                Err(e)
+            }
+        }
     }
 }
 
@@ -791,19 +870,11 @@ impl Drop for Decoder {
             // SAFETY: idling the shared device before the slots and buffers go.
             let _ = unsafe { dev.device.device_wait_idle() };
         }
-        // SAFETY: the decoder is deleted before the memory it was given; the Vulkan objects are
-        // this decoder's and idle.
+        // SAFETY: the decoder is deleted before the memory it was given, which drops with the
+        // fields after this; the Vulkan objects are this decoder's and idle.
         unsafe {
             sceVideodec2DeleteDecoder(self.decoder);
             sceVideodec2ReleaseComputeQueue(self.queue);
-            for f in self.frames.drain(..) {
-                match f.upload {
-                    Upload::Imported { buffer, memory } | Upload::Staged { buffer, memory, .. } => {
-                        dev.device.destroy_buffer(buffer, None);
-                        dev.device.free_memory(memory, None);
-                    }
-                }
-            }
             for c in &self.copies {
                 dev.device.destroy_fence(c.fence, None);
             }

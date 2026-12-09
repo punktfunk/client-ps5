@@ -12,9 +12,10 @@ on Vulkan (RADV linked statically), the shared console UI, PyroWave and Videodec
 | `pf-ps5-vk` | device, presenter, UI layer, PyroWave lane (Linux + console only) | with `// SAFETY:` |
 | `pf-ps5-sys` | hand-written console FFI, layout tests, libc shims | with `// SAFETY:` |
 | `pf-ps5-platform` | the console's seam implementations (pure maps build anywhere) | via sys/vk |
-| `pf-ps5-host` | the seams on a dev box (Vulkan offscreen on Linux, CPU raster on macOS) | none |
-| `pf-ps5-probe` | WP0's numbered checks | none |
+| `pf-ps5-host` | the seams on a dev box (Vulkan offscreen on Linux, CPU raster on macOS) | loading Vulkan, with `// SAFETY:` |
+| `pf-ps5-probe` | WP0's numbered checks | libc calls, with `// SAFETY:` |
 | `pf-ps5-title` | the console's `main`, a static library | via sys |
+| `pf-ps5` (root) | the dev box's binary: `pf-ps5-host` into the app | none |
 
 The app never names a console API or a Vulkan handle; the binary hands it a `Platform`.
 
@@ -28,7 +29,7 @@ The app never names a console API or a Vulkan handle; the binary hands it a `Pla
 ## Invariants
 
 - The title never returns from `main` and never calls `exit`: `Lifecycle::exit` loads `"exit"`.
-- Videodec2 loads before anything else (`console::platform`), and nothing leaves the sandbox.
+- Videodec2 loads before anything else (`console::bring_up`), and nothing leaves the sandbox.
 - Threads are never named from inside themselves on the console (`pf_ps5_pthread_set_name_np`).
 - A console claim in `docs/NOTES.md` cites a bundle id. No workaround without a probe line.
 - Writing rules are the monorepo's `docs/writing.md`: commits, comments, the two error registers.

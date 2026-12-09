@@ -144,11 +144,12 @@ impl Output {
         let views = views(dev, &images, want)?;
         let held = images.len() > 2 && hold_one(dev, &swap_d, swapchain);
         tracing::info!(
-            "swapchain {}x{} @ {} mHz, {} images{}, FIFO, {}",
+            "swapchain {}x{} @ {} mHz, {} images (surface minimum {}){}, FIFO, {}",
             extent.width,
             extent.height,
             mode.parameters.refresh_rate,
             images.len(),
+            caps.min_image_count,
             if held { " (one held)" } else { "" },
             if hdr { "HDR10" } else { "SDR" }
         );

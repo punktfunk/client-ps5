@@ -16,6 +16,7 @@ pf-ps5-app = { path = "../pf-ps5-app" }
 pf-ps5-sys = { path = "../pf-ps5-sys" }
 
 [target.'cfg(target_vendor = "sie")'.dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 ash.workspace = true
 pf-ps5-vk = { path = "../pf-ps5-vk", features = ["skia-vulkan"] }
 pf-client-video.workspace = true

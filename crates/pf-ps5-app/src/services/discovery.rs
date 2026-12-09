@@ -234,7 +234,7 @@ impl Records {
 
 /// The first re-query; each later one waits twice as long, up to [`QUERY_MAX`].
 const QUERY_FIRST: Duration = Duration::from_secs(1);
-const QUERY_MAX: Duration = Duration::from_secs(16);
+pub(crate) const QUERY_MAX: Duration = Duration::from_secs(16);
 
 /// A running browse for punktfunk hosts, drained from the menu tick. No thread of its own:
 /// each [`poll`](Self::poll) reads what has arrived and re-asks when due. What keeps discovery

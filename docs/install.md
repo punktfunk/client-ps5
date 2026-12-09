@@ -48,7 +48,7 @@ task deploy
 
 | Press | To |
 | --- | --- |
-| Hold the touchpad click, press Cross | Open the quick menu in a stream |
+| Hold the touchpad click, press Cross | Open Quick actions in a stream |
 | Hold L1 + R1 + Options + touchpad click for one second | End the stream |
 | Hold the touchpad click, press L3 | Send Select (Back) to the host |
 | Hold the touchpad click, press R3 | Send Guide to the host |
@@ -63,7 +63,7 @@ for them. In the menus, the hint bar at the bottom names each button. **Settings
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
   per signed-in user.
 - Stereo, 5.1 and 7.1 sound.
-- From the quick menu: a keyboard that types into the host, and controller mouse, which moves
+- From Quick actions: a keyboard that types into the host, and controller mouse, which moves
   the host's pointer with the touchpad or with the whole controller.
 
 Not yet: the controller's speaker, a USB keyboard or mouse, and VRR.

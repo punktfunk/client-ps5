@@ -178,6 +178,18 @@ fn decodable_mode(mode: Mode, codec: CodecPref) -> Mode {
     Mode { refresh_hz: 60, ..mode }
 }
 
+/// Asks for 60 Hz where H.264 at the live mode outruns the decoder: a host may settle on H.264
+/// at the handshake or move to it later. Core logs a refusal.
+pub(super) fn cap_h264(client: &NativeClient) {
+    let mode = client.mode();
+    let fit = decodable_mode(mode, CodecPref::H264);
+    if fit != mode {
+        if let Err(e) = client.request_mode(fit) {
+            tracing::warn!("request_mode: {e:#}");
+        }
+    }
+}
+
 impl Negotiated {
     /// **The authoritative capability gate.** Codec, colour path and channel count are settled by
     /// the handshake, BEFORE any decoder opens, so a document carried over from another client

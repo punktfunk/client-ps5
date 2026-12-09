@@ -5,7 +5,7 @@
 | Pin | Value | What it fixes | Moves when |
 | --- | --- | --- | --- |
 | Rust nightly | `nightly-2026-08-11` | `-Z build-std` for the custom target | a std change is needed; re-run the probe |
-| punktfunk | `eac299c6e` | `punktfunk-core`, `pf-client-core`, `pf-console-ui`, `pf-client-video`, one rev for all | the shared crates change; one bump, all four |
+| punktfunk | `01cab7a04` | `punktfunk-core`, `pf-client-core`, `pf-console-ui`, `pf-client-video`, `pf-l10n`, one rev for all | the shared crates change; one bump, all five |
 | PS5_Vulkan | `f410e67a0` | link recipe, title CRT, `ps5-native-tool`, `libc.prx` | RADV or the recipe changes upstream |
 | PS5_Mesa | `c90ea0aab` | RADV with the PS5 winsys: PS5_Vulkan's `1ba9874f4` plus HDR10 swapchains and 119.88 Hz under VRR | with PS5_Vulkan; re-run WP1's bundle (R11) |
 | PS5_PayloadSDK | `b83202be7` | payload SDK + platform layer (`libps5platform.a`) | with PS5_Vulkan |
@@ -20,4 +20,5 @@ The source is `MIT OR Apache-2.0`. Every build links three GPL-3.0-or-later piec
 PS5_Vulkan and PS5_PayloadSDK rows: `app_crt.cpp` / `app_cpp_runtime.cpp`, `libps5platform.a` and
 the generated `libc.prx`. That makes the binary GPL-3.0-or-later (plan D10): its zip carries
 `COPYING` and the notices, and this table at a release's tag names the source of each linked
-piece. RADV and PyroWave are MIT, Skia BSD-3-Clause, libc++ Apache-2.0 with the LLVM exception.
+piece. RADV and PyroWave are MIT, Skia BSD-3-Clause, libc++ Apache-2.0 with the LLVM exception;
+`assets/licenses/` holds the text of every library the notices name.

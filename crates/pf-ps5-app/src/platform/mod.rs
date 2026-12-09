@@ -99,7 +99,8 @@ pub trait Display {
         true
     }
 
-    /// Whether the stream layer shows. Off, the UI draws over black.
+    /// Whether the stream layer shows. Off, the UI draws over black and the waiting picture is
+    /// dropped.
     fn set_stream(&mut self, on: bool, fit: Fit);
 
     /// The last presented frame as tightly packed RGBA, for test-run bundles.
@@ -116,6 +117,8 @@ pub struct FrameReport {
     pub new_picture: bool,
     /// Decode-complete to present, for the picture shown, when it was new.
     pub decode_to_present_us: Option<u32>,
+    /// Stream pictures replaced in the slot before any frame showed them, since the last frame.
+    pub unseen_pictures: u32,
 }
 
 /// A read-back frame.

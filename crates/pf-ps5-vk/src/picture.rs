@@ -4,6 +4,7 @@
 //! presenter takes whatever is newest once an output image is free. A picture keeps its planes
 //! alive through `hold` until the last frame that sampled it has finished on the GPU.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,6 +52,8 @@ pub struct Picture {
 pub struct VideoSlot {
     newest: Mutex<Option<Arc<Picture>>>,
     arrived: Condvar,
+    /// Pictures replaced before the presenter took them, since [`Self::unseen`] last read.
+    replaced: AtomicU32,
 }
 
 impl VideoSlot {
@@ -60,8 +63,15 @@ impl VideoSlot {
 
     /// Replaces whatever the presenter has not taken yet, and wakes it.
     pub fn publish(&self, picture: Picture) {
-        *self.lock() = Some(Arc::new(picture));
+        if self.lock().replace(Arc::new(picture)).is_some() {
+            self.replaced.fetch_add(1, Ordering::Relaxed);
+        }
         self.arrived.notify_one();
+    }
+
+    /// Pictures published over one the presenter had not taken, since the last call.
+    pub fn unseen(&self) -> u32 {
+        self.replaced.swap(0, Ordering::Relaxed)
     }
 
     /// Whether a picture waits, after at most `timeout`.
@@ -129,5 +139,16 @@ mod tests {
         assert!(slot.peek().is_some(), "a peek leaves the picture");
         assert!(slot.take().is_some());
         assert!(!slot.wait(Duration::ZERO), "taken, nothing waits");
+    }
+
+    #[test]
+    fn a_picture_replaced_before_its_take_counts_as_unseen() {
+        let slot = VideoSlot::default();
+        slot.publish(picture());
+        slot.take();
+        slot.publish(picture());
+        slot.publish(picture());
+        assert_eq!(slot.unseen(), 1);
+        assert_eq!(slot.unseen(), 0, "read once");
     }
 }

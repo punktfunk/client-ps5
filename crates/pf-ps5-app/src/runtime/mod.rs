@@ -55,14 +55,15 @@ static SUSPENDED: AtomicBool = AtomicBool::new(false);
 /// How one pass through the menu ended.
 enum UiOutcome {
     Launch(Box<connect::ConnectOutcome>),
-    /// Leave the title, with the selected host's exit action unfired.
+    /// Leave the title, with the exit action of the host last streamed, still unsent.
     Quit(Option<ExitPlan>),
 }
 
 enum StreamOutcome {
     /// Back to the menu, with why if the stream did not end on the player's word.
     ReturnToMenu(Option<String>),
-    Quit(Option<ExitPlan>),
+    /// Leave the title: a test run's end, so no exit action fires.
+    Quit,
 }
 
 /// The startup link probe's burst: the connection test's proven-safe target.
@@ -141,9 +142,9 @@ pub fn run(platform: Platform) -> ! {
 
 /// The menu and the stream in turn, until one of them quits.
 fn alternate(app: &mut App) -> Option<ExitPlan> {
-    let mut notice = None;
+    let (mut notice, mut played, mut streamed) = (None, None, None);
     loop {
-        let outcome = match menu::run(app, notice.take()) {
+        let outcome = match menu::run(app, notice.take(), played, streamed) {
             Ok(outcome) => outcome,
             Err(e) => {
                 tracing::error!("menu: {e:#}");
@@ -152,10 +153,16 @@ fn alternate(app: &mut App) -> Option<ExitPlan> {
         };
         match outcome {
             UiOutcome::Quit(plan) => return plan,
-            UiOutcome::Launch(launch) => match stream::run(app, *launch) {
-                StreamOutcome::ReturnToMenu(why) => notice = why,
-                StreamOutcome::Quit(plan) => return plan,
-            },
+            UiOutcome::Launch(launch) => {
+                played = Some(launch.target.fingerprint);
+                if launch.connected.is_ok() {
+                    streamed = played;
+                }
+                match stream::run(app, *launch) {
+                    StreamOutcome::ReturnToMenu(why) => notice = why,
+                    StreamOutcome::Quit => return None,
+                }
+            }
         }
     }
 }
