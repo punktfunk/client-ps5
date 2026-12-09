@@ -173,10 +173,20 @@ pub fn probe_parts() -> (PathBuf, Box<dyn std::io::Write + Send>) {
     (storage().0, Box::new(klog::Klog::default()))
 }
 
-/// Builds the console platform. Order matters: Videodec2 loads before anything else touches the
-/// process (the 13.60 trap), Mesa's environment is set before the instance exists, and the
-/// display's HDR capability is read before Mesa's WSI opens the output.
+/// Builds the console platform, logging to the kernel log: the app's own log starts later.
 pub fn platform() -> Result<Platform> {
+    let klog = tracing_subscriber::fmt()
+        .with_writer(klog::Klog::default)
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    tracing::subscriber::with_default(klog, bring_up)
+}
+
+/// Order matters: Videodec2 loads before anything else touches the process (the 13.60 trap),
+/// Mesa's environment is set before the instance exists, and the display's HDR capability is
+/// read before Mesa's WSI opens the output.
+fn bring_up() -> Result<Platform> {
     videodec2::warm_up();
     keep_off_decoder_cpus();
     let dir = storage();

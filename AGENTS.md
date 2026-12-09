@@ -28,7 +28,7 @@ The app never names a console API or a Vulkan handle; the binary hands it a `Pla
 ## Invariants
 
 - The title never returns from `main` and never calls `exit`: `Lifecycle::exit` loads `"exit"`.
-- Videodec2 loads before anything else (`console::platform`), and nothing leaves the sandbox.
+- Videodec2 loads before anything else (`console::bring_up`), and nothing leaves the sandbox.
 - Threads are never named from inside themselves on the console (`pf_ps5_pthread_set_name_np`).
 - A console claim in `docs/NOTES.md` cites a bundle id. No workaround without a probe line.
 - Writing rules are the monorepo's `docs/writing.md`: commits, comments, the two error registers.

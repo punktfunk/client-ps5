@@ -1183,6 +1183,7 @@ dependencies = [
  "pf-ps5-vk",
  "punktfunk-core",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
