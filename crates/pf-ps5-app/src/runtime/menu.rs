@@ -190,6 +190,9 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
                 store.edit(|s| store::set_pq_pin(&mut s.known_hosts, target.fingerprint, Some(pin)));
                 target.pq = Some(pin);
             }
+            if connected.is_ok() {
+                store.edit(|s| store::touch_last_used(&mut s.known_hosts, target.fingerprint));
+            }
             break 'ui UiOutcome::Launch(Box::new(ConnectOutcome {
                 connected,
                 target,

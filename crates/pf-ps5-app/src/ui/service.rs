@@ -249,10 +249,10 @@ impl Service {
 
     // ---- the models the shell reads ---------------------------------------------------
 
-    /// The home carousel: saved hosts by name (the record keeps no launch history), each
-    /// followed by its pinned profile cards, then discovered-but-unsaved ones. A pinned card
-    /// shares its host's live state; its key rides the profile id behind a NUL, as the
-    /// desktop's does.
+    /// The home carousel: saved hosts in the order they were added, which the shell sorts by
+    /// the player's pick, each followed by its pinned profile cards, then discovered ones. A
+    /// pinned card shares its host's live state; its key rides the profile id behind a NUL, as
+    /// the desktop's does.
     // Inputs: persisted hosts/profiles, adverts, reachability, rights, screens.
     // Store revision and rows_dirty gate updates; game arrivals affect no row fields.
     fn rows(&self) -> Vec<HostRow> {
@@ -261,7 +261,7 @@ impl Service {
             version: pf_client_core::presets::PRESETS_VERSION,
             presets: state.profiles.clone(),
         };
-        let mut hosts: Vec<(HostRow, Vec<HostRow>)> = state
+        let hosts: Vec<(HostRow, Vec<HostRow>)> = state
             .known_hosts
             .iter()
             .map(|h| {
@@ -280,7 +280,6 @@ impl Service {
                 (row, pins)
             })
             .collect();
-        hosts.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
         let mut saved: Vec<HostRow> = hosts
             .into_iter()
             .flat_map(|(row, pins)| std::iter::once(row).chain(pins))
@@ -349,8 +348,7 @@ impl Service {
             // This client has no per-host clipboard flag; see `ConsoleCmd::SetClipboard`.
             clipboard_sync: false,
             keep_addr: h.keep_addr,
-            // No launch history on the record: ordering by name rather than a recency it lacks.
-            last_used: None,
+            last_used: h.last_used,
             os: advert
                 .filter(|d| !d.os.is_empty())
                 .map_or_else(|| h.os.clone(), |d| d.os.clone()),
