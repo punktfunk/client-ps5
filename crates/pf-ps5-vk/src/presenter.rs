@@ -416,9 +416,9 @@ impl Display for Presenter {
 
     fn frame(&mut self, ui: &mut dyn FnMut(&skia_safe::Canvas)) -> Result<FrameReport> {
         let f = self.frame;
-        let (cmd, fence, ready, sets) = {
+        let (cmd, fence, ready) = {
             let fr = &self.frames[f];
-            (fr.cmd, fr.fence, fr.ready, fr.sets)
+            (fr.cmd, fr.fence, fr.ready)
         };
         // SAFETY: the fence belongs to this presenter; waiting only reads.
         unsafe { self.dev.device.wait_for_fences(&[fence], true, u64::MAX) }
@@ -432,6 +432,8 @@ impl Display for Presenter {
         if want_hdr != self.output.hdr && self.output.presents() {
             self.rebuild(want_hdr)?;
         }
+        // After the rebuild, which reset the pool and allocated every frame's sets anew.
+        let sets = self.frames[f].sets;
         // Waits out the last flip's vblank, so the picture taken after it is the newest by then.
         let index = self.output.acquire(ready)?;
         let mut report = FrameReport::default();
