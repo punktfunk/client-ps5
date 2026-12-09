@@ -24,14 +24,15 @@ def main() -> int:
     for base, _, names in os.walk(root):
         for n in names:
             files.append(os.path.relpath(os.path.join(base, n), root).replace(os.sep, "/"))
-    order = sorted(f for f in files if f not in ("eboot.bin", "sce_sys/param.json"))
-    order += ["eboot.bin", "sce_sys/param.json"]
+    # Always sent, last: a new version changes param.json's bytes but seldom its size.
+    always = ["eboot.bin", "sce_sys/param.json"]
+    order = sorted(f for f in files if f not in always) + always
     ftp = ps5ftp.connect()
     remote_root = ps5ftp.title_dir(title_id)
     for rel in order:
         local = os.path.join(root, rel)
         remote = f"{remote_root}/{rel}"
-        if rel != "eboot.bin" and ps5ftp.size(ftp, remote) == os.path.getsize(local):
+        if rel not in always and ps5ftp.size(ftp, remote) == os.path.getsize(local):
             print(f"  same  {rel}")
             continue
         ps5ftp.upload(ftp, local, remote)
