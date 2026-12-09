@@ -68,7 +68,6 @@ pub(super) struct ConnectOutcome {
     /// What was dialled, so a lost link can be dialled again.
     pub target: ConnectTarget,
     pub settings: store::Settings,
-    pub exit_plan: Option<ExitPlan>,
 }
 
 /// The mode to ask for: the document's explicit pick, or the console's own output where it
@@ -222,16 +221,15 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
     })
 }
 
-/// What to do to the selected host on the way out: only a host that answered its last
-/// reachability check, since a host already down costs the whole budget. The plan names the
+/// What to do on the way out to `host`, the one streamed last: only a host that answered its
+/// last reachability check, since a host already down costs the whole budget. The plan names the
 /// host; its certificates are read when it runs, so a pin a later dial kept is used.
-pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Option<ExitPlan> {
+pub(super) fn exit_plan(service: &Service, identity: &(String, String), host: Option<[u8; 32]>) -> Option<ExitPlan> {
     let state = service.store.snapshot();
-    let (host, port) = state.selected_host.clone()?;
-    let known = state.known_hosts.iter().find(|h| h.addr == host && h.port == port)?;
+    let known = &state.known_hosts[store::named(&state.known_hosts, host?)?];
     known.exit_action.action_id()?;
     if !service.is_online(known) {
-        tracing::debug!("exit action skipped: {host} was not reachable");
+        tracing::debug!("exit action skipped: {} was not reachable", known.addr);
         return None;
     }
     Some(ExitPlan {

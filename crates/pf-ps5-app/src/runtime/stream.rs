@@ -234,7 +234,6 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
         connected,
         mut target,
         settings,
-        exit_plan,
     } = launch;
     let mut connected = match connected {
         Ok(c) => c,
@@ -257,10 +256,7 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
         match next {
             Next::End(outcome) => {
                 super::teardown(connected);
-                return match outcome {
-                    StreamOutcome::Quit(_) => StreamOutcome::Quit(exit_plan),
-                    other => other,
-                };
+                return outcome;
             }
             Next::Redial if redials < RECONNECTS => {
                 redials += 1;
@@ -725,14 +721,14 @@ fn test_run_step(
     }
     let ok = perf.pictures > 0;
     run.finish(app, ok, &format!("{} pictures over {}s", perf.pictures, run.seconds));
-    Some(Next::End(StreamOutcome::Quit(None)))
+    Some(Next::End(StreamOutcome::Quit))
 }
 
 /// A failed connect in a stream scenario ends the run with its reason.
 fn end_test_run(app: &mut App, ok: bool, detail: &str) -> Option<StreamOutcome> {
     let run = app.test_run.take().filter(|r| r.scenario == Scenario::Stream)?;
     run.finish(app, ok, detail);
-    Some(StreamOutcome::Quit(None))
+    Some(StreamOutcome::Quit)
 }
 
 fn lane_name(codec: u8) -> &'static str {

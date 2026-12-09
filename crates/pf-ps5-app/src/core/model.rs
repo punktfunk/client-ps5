@@ -323,9 +323,6 @@ pub fn recommended_bitrate_kbps(throughput_kbps: u32) -> u32 {
 pub struct Persisted {
     pub settings: pf_client_core::trust::Settings,
     pub known_hosts: Vec<KnownHost>,
-    /// The host the user last had active — so relaunching lands back on its library.
-    /// `(host, port)`, not an index: `known_hosts` order isn't stable across a forget/re-add.
-    pub selected_host: Option<(String, u16)>,
     /// The app version that last wrote this document (`core::VERSION`). `None` means it
     /// was written before versioning existed — the only signal a future migration gets about
     /// which shape it is reading. `store::load` stamps it on first sight.
@@ -347,7 +344,6 @@ impl Default for Persisted {
         Self {
             settings: crate::core::settings::default_document(),
             known_hosts: Vec::new(),
-            selected_host: None,
             version: None,
             profiles: Vec::new(),
         }

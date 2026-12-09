@@ -21,14 +21,33 @@ use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, StateWriter};
 use crate::ui::Service;
 
+/// Where the title opens: Start in's screen on the default host, the shared rule.
+fn start_entry(service: &Service, store: &ConsoleStore) -> ConsoleEntry {
+    use pf_client_core::start::{start_screen_logged, Start};
+    use pf_console_ui::SettingsStore as _;
+    let start = start_screen_logged(&store.snapshot().settings, &store.known_hosts(), "console");
+    match (start, start.host_index().and_then(|i| service.saved_row_at(i))) {
+        (Start::Library(_), Some(row)) => ConsoleEntry::Library(Box::new(row)),
+        (Start::Stream(_), Some(row)) => ConsoleEntry::Stream(Box::new(row)),
+        _ => ConsoleEntry::Home,
+    }
+}
+
 /// The console's output as a stream mode at its exact rate, for a "Native" pick.
 pub(super) fn native_mode(app: &App) -> Mode {
     let (width, height) = app.display.size();
     Mode::exact(width, height, app.display.refresh().0)
 }
 
-/// Runs the console until it commits a launch or asks to leave.
-pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
+/// Runs the console until it commits a launch or asks to leave. After a launch it opens on the
+/// library of `played`, the host launched on; at start, where Start in and the default host
+/// say. Quit sends the exit action of `streamed`, the last host a connect reached.
+pub(super) fn run(
+    app: &mut App,
+    notice: Option<String>,
+    played: Option<[u8; 32]>,
+    streamed: Option<[u8; 32]>,
+) -> Result<UiOutcome> {
     let state = store::load();
     let writer = Arc::new(StateWriter::spawn(state.clone()));
     let store = Arc::new(ConsoleStore::new(state, writer));
@@ -68,11 +87,14 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
         }
         row
     });
-    let entry = match scripted {
-        Some(row) => ConsoleEntry::Stream(Box::new(row)),
-        None => service
-            .selected_row()
+    let entry = match (scripted, played) {
+        (Some(row), _) => ConsoleEntry::Stream(Box::new(row)),
+        (None, Some(name)) => service
+            .row_named(name)
             .map_or(ConsoleEntry::Home, |row| ConsoleEntry::Library(Box::new(row))),
+        // A test run opens where its scenario says, never on a stream Start in raises.
+        (None, None) if app.test_run.is_some() => ConsoleEntry::Home,
+        (None, None) => start_entry(&service, &store),
     };
     let faces = super::system_faces(&app.device.fonts);
     let faces: Vec<&[u8]> = faces.iter().map(Vec::as_slice).collect();
@@ -170,7 +192,7 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
                 }
                 OverlayAction::Quit => {
                     tracing::info!("console: quit");
-                    break 'ui UiOutcome::Quit(connect::exit_plan(&service, &app.identity));
+                    break 'ui UiOutcome::Quit(connect::exit_plan(&service, &app.identity, streamed));
                 }
                 // No clipboard, no launcher files, and the stream shows by leaving this loop.
                 OverlayAction::ShowStream
@@ -197,7 +219,6 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
                 connected,
                 target,
                 settings,
-                exit_plan: connect::exit_plan(&service, &app.identity),
             }));
         }
 

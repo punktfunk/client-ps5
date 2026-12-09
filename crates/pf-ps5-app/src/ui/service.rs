@@ -313,16 +313,18 @@ impl Service {
         saved
     }
 
-    /// The row for the host the document last had selected, if it is still known and paired —
-    /// what the console enters on.
-    pub(crate) fn selected_row(&self) -> Option<HostRow> {
+    /// The row of the paired host named `name`: where the menu re-enters after its stream.
+    pub(crate) fn row_named(&self, name: [u8; 32]) -> Option<HostRow> {
         let state = self.store.snapshot();
-        let (host, port) = state.selected_host.clone()?;
-        let known = state
-            .known_hosts
-            .iter()
-            .find(|h| h.addr == host && h.port == port && h.is_paired())?;
-        Some(self.saved_row(known))
+        let known = &state.known_hosts[store::named(&state.known_hosts, name)?];
+        known.is_paired().then(|| self.saved_row(known))
+    }
+
+    /// The row of the paired host at `i` in the document: where Start in opens.
+    pub(crate) fn saved_row_at(&self, i: usize) -> Option<HostRow> {
+        let state = self.store.snapshot();
+        let known = state.known_hosts.get(i)?;
+        known.is_paired().then(|| self.saved_row(known))
     }
 
     /// The row for a paired host by address, for a scripted run. `port` `None` takes the first.
@@ -624,6 +626,9 @@ impl Service {
                 return false;
             };
             state.known_hosts[i].unpair();
+            // An unpaired host opens no library, so it is no default either.
+            let id = state.known_hosts[i].id.clone();
+            pf_client_core::start::clear_default(&mut state.settings, id.as_deref());
             true
         });
     }
@@ -900,15 +905,10 @@ impl Service {
             let Some(i) = shared::find_known(&state.known_hosts, key) else {
                 return false;
             };
-            gone = Some(state.known_hosts.remove(i));
-            // A host the list no longer shows must not stay selected.
-            if state
-                .selected_host
-                .as_ref()
-                .is_some_and(|(h, p)| gone.as_ref().is_some_and(|g| g.addr == *h && g.port == *p))
-            {
-                state.selected_host = None;
-            }
+            let removed = state.known_hosts.remove(i);
+            // A host the list no longer shows must not stay the default.
+            pf_client_core::start::clear_default(&mut state.settings, removed.id.as_deref());
+            gone = Some(removed);
             true
         });
         let Some(gone) = gone else {
