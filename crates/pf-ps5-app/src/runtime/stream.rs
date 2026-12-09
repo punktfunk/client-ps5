@@ -369,11 +369,14 @@ fn stream(
     app.display.set_stream(true, Fit::Contain);
 
     let client = connected.client();
-    let notice = hud::screen_line(
+    // One notice at a time, each up for NOTICE_FOR: the screen line, then any launch verdict.
+    let mut notice = hud::screen_line(
         client.screen() == Some(&ScreenEcho::Shared),
         ScreenWish::parse(&settings.host_screen).as_ref(),
         client.role(),
-    );
+    )
+    .map(|line| (line, Instant::now()));
+    let mut launch_told = None;
 
     let started = Instant::now();
     let mut last_elapsed = Duration::ZERO;
@@ -412,6 +415,13 @@ fn stream(
                 .to
                 .send(if open { ToInput::DialOpened } else { ToInput::DialClosed });
         }
+        let launch = client.launch_outcome();
+        if launch.is_some() && launch != launch_told {
+            if let Some(line) = launch.as_ref().and_then(hud::launch_line) {
+                notice = Some((line, Instant::now()));
+            }
+            launch_told = launch;
+        }
         if connected.stats.decoder_dead.load(Ordering::Relaxed) {
             break Next::End(StreamOutcome::ReturnToMenu(Some(
                 pf_l10n::client::ended_unexpected().into(),
@@ -447,7 +457,7 @@ fn stream(
             let result = app.display.frame(&mut |canvas| {
                 if let Some(fonts) = &fonts {
                     hud.draw(canvas, fonts, scale);
-                    if let Some(text) = notice.as_deref().filter(|_| started.elapsed() < hud::NOTICE_FOR) {
+                    if let Some((text, _)) = notice.as_ref().filter(|(_, at)| at.elapsed() < hud::NOTICE_FOR) {
                         hud::draw_notice(canvas, fonts, text, (width, height), scale);
                     }
                     ring.render(canvas, &ui, width, height, scale, fonts, dt);
