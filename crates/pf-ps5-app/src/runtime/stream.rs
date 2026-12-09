@@ -35,8 +35,10 @@ use crate::session::{Connected, InputSender};
 const INPUT_PERIOD: Duration = Duration::from_millis(4);
 /// Feedback events handled per input tick, so a flood cannot starve the pads.
 const FEEDBACK_BUDGET: usize = 32;
-/// Redials after a lost link, and how long each may take.
+/// Redials in a row after a lost link.
 const RECONNECTS: u32 = 3;
+/// A stream that held this long counts its redials from zero again.
+const STEADY: Duration = Duration::from_secs(60);
 /// Backspace and Return on the host's keyboard.
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
@@ -226,7 +228,7 @@ enum Next {
     Redial,
 }
 
-/// Runs one launch until it ends, redialling a lost link.
+/// Runs one launch until it ends, redialling a lost link up to [`RECONNECTS`] times in a row.
 pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     let ConnectOutcome {
         connected,
@@ -244,7 +246,12 @@ pub(super) fn run(app: &mut App, launch: ConnectOutcome) -> StreamOutcome {
     };
     let mut redials = 0;
     loop {
-        match stream(app, &connected, &settings, &target) {
+        let began = Instant::now();
+        let next = stream(app, &connected, &settings, &target);
+        if began.elapsed() >= STEADY {
+            redials = 0;
+        }
+        match next {
             Next::End(outcome) => {
                 super::teardown(connected);
                 return match outcome {
