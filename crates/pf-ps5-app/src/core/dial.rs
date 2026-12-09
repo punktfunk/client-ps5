@@ -5,8 +5,8 @@
 //! drives it instead. Buttons still down when it closes stay the dial's until they release, so
 //! the B that closed it never lands in the game.
 //!
-//! A, B and Y here are labels (`face`): the wire bits stay positional, the dial reads like the
-//! menus do.
+//! A, B, X and Y here are labels (`face`): the wire bits stay positional, the dial reads like
+//! the menus do.
 
 use pf_client_core::menu_nav::{ring_sector, MenuDir, MenuEvent};
 use punktfunk_core::input::gamepad::{
@@ -119,10 +119,11 @@ impl PadDial {
     }
 
     fn menu_for(&self, bit: u32) -> Option<MenuEvent> {
-        let [a, b, _, y] = self.face;
+        let [a, b, x, y] = self.face;
         Some(match bit {
             _ if bit == a => MenuEvent::Confirm,
             _ if bit == b => MenuEvent::Back,
+            _ if bit == x => MenuEvent::Tertiary,
             _ if bit == y => MenuEvent::Secondary,
             BTN_DPAD_UP => MenuEvent::Move(MenuDir::Up),
             BTN_DPAD_DOWN => MenuEvent::Move(MenuDir::Down),
@@ -158,6 +159,12 @@ mod tests {
             PadRoute::Drop,
             "unmapped buttons stay local"
         );
+    }
+
+    #[test]
+    fn x_deletes_on_the_open_dial() {
+        let mut d = PadDial::default();
+        assert_eq!(d.button(BTN_X, true, true), PadRoute::Menu(MenuEvent::Tertiary));
     }
 
     #[test]
