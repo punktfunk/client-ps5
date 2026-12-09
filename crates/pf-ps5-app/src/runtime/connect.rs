@@ -107,7 +107,11 @@ pub(super) fn spawn(
     std::thread::Builder::new()
         .name("pf-connect".into())
         .spawn(move || {
-            let mode = stream_mode(&settings, native);
+            let mut mode = stream_mode(&settings, native);
+            if let Some(o) = &target.overrides {
+                let max = punktfunk_core::render_scale::max_dimension(&settings.codec);
+                mode = punktfunk_core::game_overrides::fit(mode, native, o, max);
+            }
             tracing::info!("requesting {}x{}@{}", mode.width, mode.height, mode.refresh_hz);
             session::connect(
                 &session::ConnectParams {
@@ -157,6 +161,8 @@ pub(super) struct Launch {
     pub launch: Option<String>,
     pub preset: Option<String>,
     pub profile: Option<String>,
+    /// What the host set for the game, from the library it was picked in.
+    pub overrides: Option<pf_client_core::library::GameOverrides>,
 }
 
 /// A connect in flight with what it dialled and the session settings.
@@ -195,6 +201,9 @@ pub(super) fn start(
             settings.hdr_enabled,
         );
     }
+    if let Some(o) = &target.overrides {
+        settings.apply_game_overrides(o);
+    }
     // "Automatic" mirrors the pad in hand, which on this console is a DualSense.
     if settings.gamepad_type() == GamepadType::Auto {
         settings.set_gamepad_type(GamepadType::DualSense);
@@ -218,6 +227,7 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
         saved: store::named(&state.known_hosts, fingerprint).is_some(),
         launch: want.launch.clone(),
         profile: want.profile.clone(),
+        overrides: want.overrides.clone(),
     })
 }
 
@@ -262,6 +272,7 @@ mod tests {
             launch: None,
             preset: None,
             profile: None,
+            overrides: None,
         };
         let target = target_of(&state, &want("10.0.0.7", [1; 32])).unwrap();
         assert_eq!(

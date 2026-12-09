@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pf_client_core::display_targets::{Pick, Targets};
+use pf_client_core::library::GameOverrides;
 use pf_console_ui::{
     ConsoleCmd, ConsoleHandles, HostAction, HostRow, LibraryGame, LibraryPhase, PairPhase, PairStatus, RequestKey,
     SpeedPhase, Stale, WakeStatus,
@@ -130,6 +131,8 @@ pub(crate) struct Service {
     rows_dirty: bool,
     /// The library fetch in flight and the `FetchLibrary` it answers.
     games: Option<(RequestKey, Receiver<GamesLoaded>)>,
+    /// The pin of the host whose library loaded last, and what that host set per game id.
+    overrides: (String, HashMap<String, GameOverrides>),
     /// Covers as they arrive, encoded — see [`spawn_art`].
     art: Option<ArtReceiver>,
     pair: Option<Receiver<PairOutcome>>,
@@ -168,6 +171,7 @@ impl Service {
             rows_revision: None,
             rows_dirty: true,
             games: None,
+            overrides: (String::new(), HashMap::new()),
             art: None,
             pair: None,
             pair_cancel: None,
@@ -672,6 +676,15 @@ impl Service {
 
     // ---- library -----------------------------------------------------------------------
 
+    /// What the host named `fp_hex` set for `game`, from its library as this menu loaded it.
+    pub(crate) fn game_overrides(&self, fp_hex: &str, game: &str) -> Option<GameOverrides> {
+        let (host, games) = &self.overrides;
+        if pf_client_core::trust::same_pin(host, fp_hex) != Some(true) {
+            return None;
+        }
+        games.get(game).cloned()
+    }
+
     /// Answers under `req`: the model drops a list or phase for any fetch but the one the shell
     /// is on. A row with no name asks on P-256, unpinned.
     fn fetch_library(&mut self, addr: &str, port: u16, mgmt: u16, fp_hex: &str, req: RequestKey) {
@@ -711,6 +724,13 @@ impl Service {
             }
         };
         self.note_reachable(&loaded.host, loaded.port, true);
+        self.overrides = (
+            loaded.fingerprint.map(shared::hex).unwrap_or_default(),
+            games
+                .iter()
+                .filter_map(|g| Some((g.id.clone(), g.overrides.clone()?)))
+                .collect(),
+        );
         self.handles.library.set_games(&req, to_model(&games));
         self.handles.library.set_stale(Stale::No);
         self.art = Some(spawn_art(
@@ -1466,8 +1486,7 @@ fn to_model(games: &[GameEntry]) -> Vec<LibraryGame> {
             endable: false,
             // Plugin installs ride on the desktop's catalog; this one lists installed titles.
             install: None,
-            // Host per-title settings ride on the desktop's catalog, as `install` does.
-            overrides: None,
+            overrides: g.overrides.clone(),
         })
         .collect()
 }

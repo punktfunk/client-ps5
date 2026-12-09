@@ -158,6 +158,7 @@ pub(super) fn run(
                     if SUSPENDED.load(std::sync::atomic::Ordering::Relaxed) {
                         continue;
                     }
+                    let overrides = launch.as_deref().and_then(|id| service.game_overrides(&fp_hex, id));
                     let want = Launch {
                         addr,
                         port,
@@ -165,6 +166,7 @@ pub(super) fn run(
                         launch,
                         preset,
                         profile,
+                        overrides,
                     };
                     let what = format!("{title} on {}:{}", want.addr, want.port);
                     let overlay = app.test_run.as_ref().and_then(|run| run.settings.as_ref());
