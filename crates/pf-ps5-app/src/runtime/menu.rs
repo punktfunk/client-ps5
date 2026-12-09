@@ -146,6 +146,8 @@ pub(super) fn run(app: &mut App, notice: Option<String>) -> Result<UiOutcome> {
                     };
                     let what = format!("{title} on {}:{}", want.addr, want.port);
                     let overlay = app.test_run.as_ref().and_then(|run| run.settings.as_ref());
+                    // Drops what an ended or cancelled session published after its stream left.
+                    app.display.set_stream(false, crate::platform::Fit::Contain);
                     match connect::start(&store, &app.media, &app.identity, &want, native, overlay) {
                         Ok(started) => {
                             tracing::info!("console: launching {what}");

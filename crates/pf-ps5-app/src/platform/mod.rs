@@ -99,7 +99,8 @@ pub trait Display {
         true
     }
 
-    /// Whether the stream layer shows. Off, the UI draws over black.
+    /// Whether the stream layer shows. Off, the UI draws over black and the waiting picture is
+    /// dropped.
     fn set_stream(&mut self, on: bool, fit: Fit);
 
     /// The last presented frame as tightly packed RGBA, for test-run bundles.
