@@ -40,6 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Toolchain image
         run: docker build -t punktfunk-ps5-toolchain:1 -f docker/Dockerfile docker
       - uses: actions/cache@v4
@@ -47,8 +49,13 @@ jobs:
           path: .toolchains
           key: toolchains-${{ hashFiles('scripts/pins.env') }}
       # One container for the job: the nightly and std patch `task toolchain` installs live in it.
+      # The version is read here: git in the container refuses the runner's checkout as not its own.
       - name: Toolchain container
-        run: docker run -d --name ps5 -v "$PWD:/w" -w /w -e TITLE_ID=PPSA99724 punktfunk-ps5-toolchain:1 sleep infinity
+        run: |
+          LATEST="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')"
+          PKG_VERSION="${LATEST:-0.0.1}+git.$(git rev-parse --short=8 HEAD)"
+          echo "PKG_VERSION=$PKG_VERSION"
+          docker run -d --name ps5 -v "$PWD:/w" -w /w -e TITLE_ID=PPSA99724 -e PKG_VERSION="$PKG_VERSION" punktfunk-ps5-toolchain:1 sleep infinity
       - name: Toolchain
         run: docker exec ps5 task toolchain
       - name: Skia for the console
