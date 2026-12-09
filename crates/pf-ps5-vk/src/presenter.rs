@@ -436,7 +436,10 @@ impl Display for Presenter {
         let sets = self.frames[f].sets;
         // Waits out the last flip's vblank, so the picture taken after it is the newest by then.
         let index = self.output.acquire(ready)?;
-        let mut report = FrameReport::default();
+        let mut report = FrameReport {
+            unseen_pictures: self.slot.unseen(),
+            ..FrameReport::default()
+        };
         if self.stream.is_some() {
             if let Some(picture) = self.slot.take() {
                 if let Some(turn) = picture.turn {

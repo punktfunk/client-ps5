@@ -487,6 +487,13 @@ fn stream(
         last_elapsed = elapsed;
     };
 
+    tracing::info!(
+        "stream: {} pictures shown, {} replaced unseen, {} missed vblanks in {} frames",
+        perf.pictures,
+        perf.unseen,
+        perf.missed,
+        perf.frames
+    );
     app.display.set_stream(false, Fit::Contain);
     connected.set_hud_enabled(false);
     app.pads = input.stop();
@@ -653,6 +660,7 @@ struct StreamPerf {
     frames: u64,
     missed: u64,
     pictures: u64,
+    unseen: u64,
     decode_to_present_us: Vec<u32>,
 }
 
@@ -661,6 +669,7 @@ impl StreamPerf {
         self.frames += 1;
         self.missed += u64::from(report.missed);
         self.pictures += u64::from(report.new_picture);
+        self.unseen += u64::from(report.unseen_pictures);
         if let Some(us) = report.decode_to_present_us {
             if self.decode_to_present_us.len() < 1 << 16 {
                 self.decode_to_present_us.push(us);
@@ -676,6 +685,7 @@ impl StreamPerf {
             "frames": self.frames,
             "missed_vblanks": self.missed,
             "new_pictures": self.pictures,
+            "unseen_pictures": self.unseen,
             "decode_to_present_us": { "p50": pct(50), "p95": pct(95), "p99": pct(99), "n": sorted.len() },
             "frames_dropped": connected.client().frames_dropped(),
             "rtt_us": connected.client().rtt_us(),

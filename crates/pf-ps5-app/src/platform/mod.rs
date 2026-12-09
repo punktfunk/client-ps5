@@ -117,6 +117,8 @@ pub struct FrameReport {
     pub new_picture: bool,
     /// Decode-complete to present, for the picture shown, when it was new.
     pub decode_to_present_us: Option<u32>,
+    /// Stream pictures replaced in the slot before any frame showed them, since the last frame.
+    pub unseen_pictures: u32,
 }
 
 /// A read-back frame.
