@@ -726,14 +726,21 @@ impl Service {
 
     // ---- pairing -----------------------------------------------------------------------
 
-    /// What a new record learns from the row and the advert: name, management port, MACs, OS.
+    /// What a new record learns at `addr:port`: the name of the saved record there that the
+    /// advert names (with no advert, an unpinned placeholder's), else the advert's, then the
+    /// advert's management port, MACs and OS.
     fn advert_facts(&self, addr: &str, port: u16) -> (String, Option<u16>, Vec<String>, String) {
-        let name = self
-            .rows()
-            .into_iter()
-            .find(|r| r.addr == addr && r.port == port)
-            .map_or_else(|| addr.to_string(), |r| r.name);
         let advert = self.adverts().find(|d| d.addr == addr && d.port == port);
+        let state = self.store.snapshot();
+        let saved = state
+            .known_hosts
+            .iter()
+            .find(|h| h.addr == addr && h.port == port && advert.map_or(h.fp_hex.is_empty(), |d| same_host(h, d)));
+        let name = saved
+            .map(|h| h.name.clone())
+            .filter(|n| !n.is_empty())
+            .or_else(|| advert.map(|d| d.name.clone()))
+            .unwrap_or_else(|| addr.to_string());
         let (mgmt_port, mac, os) = advert.map_or_else(
             || (None, Vec::new(), String::new()),
             |d| (d.mgmt_port, d.mac.clone(), d.os.clone()),
@@ -802,8 +809,8 @@ impl Service {
     fn remember_paired(&mut self, outcome: PairOutcome, paired: PairedHost) -> String {
         let key = shared::host_key(&shared::hex(paired.host), &outcome.addr, outcome.port);
         self.store.edit(|state| {
-            // Only reaches a genuinely new host — `upsert_known_host` keeps an existing
-            // record's bindings and collections.
+            // Bindings and collections stay with the record holding this pin, or ride over from
+            // a placeholder at the address: `upsert_paired` carries them.
             let mut record = KnownHost {
                 shared: pf_client_core::trust::KnownHost {
                     name: outcome.name,
@@ -817,7 +824,7 @@ impl Service {
                 ..KnownHost::default()
             };
             record.set_fingerprint(paired.host);
-            if let Some(fresh) = store::upsert_known_host(&mut state.known_hosts, record) {
+            if let Some(fresh) = store::upsert_paired(&mut state.known_hosts, record) {
                 store::seed_new_host_profiles(fresh, &mut state.profiles);
             }
             store::set_pq_pin(&mut state.known_hosts, paired.host, paired.pq);
@@ -1174,15 +1181,10 @@ fn pq_offer() -> Option<(&'static str, &'static str)> {
     store::pq_identity().map(|pq| (pq.0.as_str(), pq.1.as_str()))
 }
 
-/// Whether a saved record and a live advert are the same host.
-///
-/// A function rather than the comparison written out at each of its three call sites: the two
-/// types carry the address under different names (`KnownHost::host`, `DiscoveredHost::addr`),
-/// and inline that mismatch reads as a copy-paste slip to a human and to clippy alike.
+/// Whether a saved record and a live advert are the same host: one address, and no pin on
+/// either side that names another host. A dual-boot box's two systems share the address.
 fn same_host(h: &KnownHost, d: &DiscoveredHost) -> bool {
-    // Compared as pairs, not as two `&&`-ed equalities: with the address fields spelled
-    // differently on the two types, that shape reads as a typo to `suspicious_operation_groupings`.
-    (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port)
+    (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port) && h.names(&d.fp_hex, "") != Some(false)
 }
 
 /// The two power rows this client renders, from the rights the host reported.

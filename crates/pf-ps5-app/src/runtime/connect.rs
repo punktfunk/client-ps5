@@ -176,6 +176,7 @@ pub(super) fn start(
     let target = target_of(&state, want)?;
     let mut settings = shared::launch_settings(
         &state,
+        &want.fp_hex,
         &want.addr,
         want.port,
         want.launch.as_deref(),
@@ -205,10 +206,7 @@ pub(super) fn start(
 
 /// What `want` dials: the saved record's name and ML-DSA-87 pin, else the name the row carries.
 fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
-    let known = state
-        .known_hosts
-        .iter()
-        .find(|h| h.addr == want.addr && h.port == want.port);
+    let known = shared::record_for(&state.known_hosts, &want.fp_hex, &want.addr, want.port);
     let fingerprint = known
         .and_then(crate::core::model::KnownHost::fingerprint)
         .or_else(|| shared::parse_fp(&want.fp_hex))
@@ -249,7 +247,8 @@ pub(super) fn exit_plan(service: &Service, identity: &(String, String)) -> Optio
 mod tests {
     use super::*;
 
-    /// A launch dials the saved record's name with the ML-DSA-87 pin it holds.
+    /// A launch dials the saved record's name with the ML-DSA-87 pin it holds. A row with
+    /// another pin at that address is another host: a dual-boot box's other system.
     #[test]
     fn a_target_carries_the_records_pin() {
         let mut state = Persisted::default();
@@ -258,21 +257,22 @@ mod tests {
         host.set_fingerprint([1; 32]);
         host.set_pq(Some(PqPin::Confirmed([2; 32])));
         state.known_hosts.push(host);
-        let want = |addr: &str| Launch {
+        let want = |addr: &str, fp: [u8; 32]| Launch {
             addr: addr.into(),
             port: 9777,
-            fp_hex: shared::hex([3; 32]),
+            fp_hex: shared::hex(fp),
             launch: None,
             preset: None,
             profile: None,
         };
-        let target = target_of(&state, &want("10.0.0.2")).unwrap();
+        let target = target_of(&state, &want("10.0.0.7", [1; 32])).unwrap();
         assert_eq!(
             (target.fingerprint, target.pq, target.saved),
-            ([1; 32], Some(PqPin::Confirmed([2; 32])), true)
+            ([1; 32], Some(PqPin::Confirmed([2; 32])), true),
+            "found by its pin, wherever the row says it is"
         );
-        let unsaved = target_of(&state, &want("10.0.0.9")).unwrap();
-        assert_eq!((unsaved.fingerprint, unsaved.pq, unsaved.saved), ([3; 32], None, false));
+        let sibling = target_of(&state, &want("10.0.0.2", [3; 32])).unwrap();
+        assert_eq!((sibling.fingerprint, sibling.pq, sibling.saved), ([3; 32], None, false));
     }
 
     /// "Native" (0) dials the console's output; an explicit pick dials itself.

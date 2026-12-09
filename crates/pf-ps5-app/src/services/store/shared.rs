@@ -198,18 +198,36 @@ mod tests {
     }
 }
 
+/// The record a row or a launch names: the one holding `fp_hex`, else the one at `addr:port`
+/// whose pin names no other host. A dual-boot box's two systems share one address.
+pub fn record_for<'a>(
+    hosts: &'a [crate::core::model::KnownHost],
+    fp_hex: &str,
+    addr: &str,
+    port: u16,
+) -> Option<&'a crate::core::model::KnownHost> {
+    let pinned = |h: &&crate::core::model::KnownHost| trust::same_pin(&h.fp_hex, fp_hex);
+    hosts.iter().find(|h| pinned(h) == Some(true)).or_else(|| {
+        hosts
+            .iter()
+            .find(|h| h.addr == addr && h.port == port && pinned(h) != Some(false))
+    })
+}
+
 /// The settings one launch runs with: the global document with the resolved profile applied
 /// — one-off ?? per-title ?? host default, the shared resolver's own precedence — then this
-/// console's caps. The single merge point every launch goes through.
+/// console's caps. The single merge point every launch goes through. The host is the record
+/// [`record_for`] finds.
 pub fn launch_settings(
     state: &Persisted,
+    fp_hex: &str,
     addr: &str,
     port: u16,
     launch: Option<&str>,
     one_off: Option<&str>,
 ) -> Settings {
     let id = launch.unwrap_or(DESKTOP_PIN_ID);
-    let host = state.known_hosts.iter().find(|h| h.addr == addr && h.port == port);
+    let host = record_for(&state.known_hosts, fp_hex, addr, port);
     let per_title = host.and_then(|h| h.game_profile(id));
     let bound = host.and_then(|h| h.preset_id.as_deref());
     let catalog = presets::PresetsFile {
@@ -365,13 +383,13 @@ mod launch_tests {
         state.profiles.push(host_profile);
         state.known_hosts[0].preset_id = Some(hid);
 
-        let doom = launch_settings(&state, "10.0.0.2", 47989, Some("doom"), None);
+        let doom = launch_settings(&state, "", "10.0.0.2", 47989, Some("doom"), None);
         assert_eq!(doom.bitrate_kbps, 12_000);
-        let other = launch_settings(&state, "10.0.0.2", 47989, Some("quake"), None);
+        let other = launch_settings(&state, "", "10.0.0.2", 47989, Some("quake"), None);
         assert_eq!(other.bitrate_kbps, 34_000, "the host default covers an unbound title");
 
         state.known_hosts[0].bind_game_preset("doom", Some("gone"));
-        let dangling = launch_settings(&state, "10.0.0.2", 47989, Some("doom"), None);
+        let dangling = launch_settings(&state, "", "10.0.0.2", 47989, Some("doom"), None);
         assert_eq!(
             dangling.bitrate_kbps, 34_000,
             "a dangling title binding falls back to the host default"
@@ -392,7 +410,7 @@ mod launch_tests {
         assert!(json["settings"].get("host_screen").is_none());
         let back: Persisted = serde_json::from_value(json).unwrap();
 
-        let wish = |launch| ScreenWish::parse(&launch_settings(&back, "10.0.0.2", 47989, launch, None).host_screen);
+        let wish = |launch| ScreenWish::parse(&launch_settings(&back, "", "10.0.0.2", 47989, launch, None).host_screen);
         assert_eq!(wish(None), Some(ScreenWish::Second));
         assert_eq!(
             wish(Some("doom")),

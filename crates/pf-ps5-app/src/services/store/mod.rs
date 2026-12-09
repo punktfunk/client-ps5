@@ -18,9 +18,7 @@ use punktfunk_core::client::PqPin;
 use crate::core::model::KnownHost;
 use crate::core::VERSION;
 
-pub use crate::core::model::{
-    seed_new_host_profiles, upsert_known_host, CodecPref, ExitAction, GamepadType, Persisted,
-};
+pub use crate::core::model::{seed_new_host_profiles, upsert_paired, CodecPref, ExitAction, GamepadType, Persisted};
 pub use crate::core::settings::Ps5Settings;
 pub use crate::services::paths::app_dir;
 pub use identity::{load_or_create_identity, load_or_create_pq_identity, pq_identity};
