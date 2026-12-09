@@ -44,6 +44,10 @@ const SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// list that only changes when mDNS says so. Input is still handled every frame.
 const SERVICE_EVERY: Duration = Duration::from_millis(100);
 
+/// How long an advert counts after it was last heard: discovery re-asks at least every
+/// `QUERY_MAX`, and a live host answers each time, so three missed answers mean it left.
+const ADVERT_FOR: Duration = Duration::from_secs(3 * crate::services::discovery::QUERY_MAX.as_secs());
+
 /// The wake loop's budget and cadence — the desktop's, so a host woken from the console and from a
 /// laptop give up at the same moment.
 const WAKE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -104,8 +108,8 @@ pub(crate) struct Service {
     identity: (String, String),
     /// `None` if the mDNS daemon would not start — the carousel then shows saved hosts only.
     discovery: Option<Discovery>,
-    /// Live adverts, one per `addr:port`.
-    discovered: Vec<DiscoveredHost>,
+    /// Live adverts, one per `addr:port`, each with when it was last heard.
+    discovered: Vec<(DiscoveredHost, Instant)>,
     /// Row key → last probe answer, and what that host offers. Both survive a sweep so a pip
     /// does not blink off while the next round runs.
     reachable: HashMap<String, bool>,
@@ -201,10 +205,13 @@ impl Service {
             for host in discovery.poll() {
                 self.rows_dirty = true;
                 self.discovered
-                    .retain(|d| !(d.addr == host.addr && d.port == host.port));
-                self.discovered.push(host);
+                    .retain(|(d, _)| !(d.addr == host.addr && d.port == host.port));
+                self.discovered.push((host, Instant::now()));
             }
         }
+        let heard = self.discovered.len();
+        self.discovered.retain(|(_, at)| at.elapsed() < ADVERT_FOR);
+        self.rows_dirty |= self.discovered.len() != heard;
         self.drain_sweep();
         self.drain_games();
         self.drain_art();
@@ -217,6 +224,11 @@ impl Service {
         if self.last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
             self.start_sweep();
         }
+    }
+
+    /// The adverts heard within [`ADVERT_FOR`].
+    fn adverts(&self) -> impl Iterator<Item = &DiscoveredHost> {
+        self.discovered.iter().map(|(d, _)| d)
     }
 
     /// Hands the shell fresh rows when an input changed: the document (its revision, bumped by
@@ -285,8 +297,7 @@ impl Service {
             .flat_map(|(row, pins)| std::iter::once(row).chain(pins))
             .collect();
         let mut extra: Vec<HostRow> = self
-            .discovered
-            .iter()
+            .adverts()
             .filter(|d| !state.known_hosts.iter().any(|h| same_host(h, d)))
             .map(discovered_row)
             .collect();
@@ -319,7 +330,7 @@ impl Service {
 
     fn saved_row(&self, h: &KnownHost) -> HostRow {
         let key = shared::known_host_key(h);
-        let advert = self.discovered.iter().find(|d| same_host(h, d));
+        let advert = self.adverts().find(|d| same_host(h, d));
         let online = advert.is_some() || self.reachable.get(&key).copied().unwrap_or(false);
         HostRow {
             // The store record's own id, which is what the shell's default host names.
@@ -722,7 +733,7 @@ impl Service {
             .into_iter()
             .find(|r| r.addr == addr && r.port == port)
             .map_or_else(|| addr.to_string(), |r| r.name);
-        let advert = self.discovered.iter().find(|d| d.addr == addr && d.port == port);
+        let advert = self.adverts().find(|d| d.addr == addr && d.port == port);
         let (mgmt_port, mac, os) = advert.map_or_else(
             || (None, Vec::new(), String::new()),
             |d| (d.mgmt_port, d.mac.clone(), d.os.clone()),
@@ -998,7 +1009,7 @@ impl Service {
     /// Whether this host answered its last check. Unknown counts as down: a host that has never
     /// been probed must not cost the exit budget on a connection that cannot complete.
     pub(crate) fn is_online(&self, h: &KnownHost) -> bool {
-        self.discovered.iter().any(|d| same_host(h, d))
+        self.adverts().any(|d| same_host(h, d))
             || self.reachable.get(&shared::known_host_key(h)).copied().unwrap_or(false)
     }
 
