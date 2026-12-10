@@ -123,41 +123,53 @@ impl KnownHost {
 /// first sighting gets ([`seed_new_host_profiles`]). `None` when the pin was saved already, or
 /// a placeholder at the address (typed, or unpaired) was retired into the pairing.
 pub fn upsert_paired(hosts: &mut Vec<KnownHost>, new: KnownHost) -> Option<&mut KnownHost> {
-    use pf_client_core::trust::{same_pin, KnownHosts};
-    for h in hosts.iter_mut().filter(|h| h.id.is_none()) {
-        h.id = Some(pf_client_core::presets::new_record_uuid());
-    }
+    use pf_client_core::trust::same_pin;
     let pin = new.fp_hex.clone();
     let placeholder = hosts
         .iter()
         .find(|h| h.addr == new.addr && h.port == new.port && h.fp_hex.is_empty());
     let known = placeholder.is_some() || hosts.iter().any(|h| same_pin(&h.fp_hex, &pin) == Some(true));
-    let placeholder = placeholder.map_or((new.wol_auto, new.exit_action), |h| (h.wol_auto, h.exit_action));
+    let fresh = placeholder.map_or((new.wol_auto, new.exit_action), |h| (h.wol_auto, h.exit_action));
+    with_shared(hosts, fresh, |shared| shared.upsert_trusted(new.shared));
+    if known {
+        return None;
+    }
+    hosts.iter_mut().find(|h| same_pin(&h.fp_hex, &pin) == Some(true))
+}
+
+/// Runs `f` on the shared records of `hosts`, the list every punktfunk client stores, and
+/// wraps what `f` leaves. `wol_auto` and the exit action stay with their record, by id. A
+/// record `f` made takes `fresh`, and one `f` folded into another is gone.
+pub fn with_shared<R>(
+    hosts: &mut Vec<KnownHost>,
+    fresh: (bool, ExitAction),
+    f: impl FnOnce(&mut pf_client_core::trust::KnownHosts) -> R,
+) -> R {
+    for h in hosts.iter_mut().filter(|h| h.id.is_none()) {
+        h.id = Some(pf_client_core::presets::new_record_uuid());
+    }
     let console: std::collections::HashMap<String, (bool, ExitAction)> = hosts
         .iter()
         .filter_map(|h| Some((h.id.clone()?, (h.wol_auto, h.exit_action))))
         .collect();
-    let mut shared = KnownHosts {
+    let mut shared = pf_client_core::trust::KnownHosts {
         hosts: hosts.drain(..).map(|h| h.shared).collect(),
     };
-    shared.upsert_trusted(new.shared);
+    let out = f(&mut shared);
     hosts.extend(shared.hosts.into_iter().map(|shared| {
         let (wol_auto, exit_action) = shared
             .id
             .as_ref()
             .and_then(|id| console.get(id))
             .copied()
-            .unwrap_or(placeholder);
+            .unwrap_or(fresh);
         KnownHost {
             shared,
             wol_auto,
             exit_action,
         }
     }));
-    if known {
-        return None;
-    }
-    hosts.iter_mut().find(|h| same_pin(&h.fp_hex, &pin) == Some(true))
+    out
 }
 
 fn unique_profile_name(catalog: &[StreamPreset], wanted: &str) -> String {
@@ -479,6 +491,39 @@ mod tests {
         );
         assert_eq!(hosts.len(), 3, "the placeholder is retired");
         assert!(hosts.iter().any(|h| h.name == "Attic" && h.is_paired() && h.wol_auto));
+    }
+
+    /// A paired host typed at its VPN address, where its certificate answers: the address
+    /// goes onto its record, which stays where it is and keeps its exit action. A sweep that
+    /// finds it only there moves it.
+    #[test]
+    fn a_typed_address_of_a_saved_host_joins_its_record() {
+        use pf_client_core::trust::{Answered, HostEdit, TypedAdd};
+        let mut hosts = vec![paired_at("10.0.0.2", 1)];
+        hosts[0].exit_action = ExitAction::Sleep;
+        let (pin, port) = (hosts[0].fp_hex.clone(), hosts[0].port);
+        let fresh = (false, ExitAction::None);
+        let edit = HostEdit::typed(String::new(), "100.64.0.7".into(), port);
+        let added = with_shared(&mut hosts, fresh, |known| known.add_answering(&edit, Some(&pin)));
+        assert!(matches!(added, Ok(TypedAdd::Joined { .. })));
+        assert_eq!(hosts.len(), 1, "no second card");
+        assert_eq!(
+            (hosts[0].addr.as_str(), hosts[0].exit_action),
+            ("10.0.0.2", ExitAction::Sleep)
+        );
+        assert!(hosts[0].is_added("100.64.0.7", port));
+
+        let asked = vec![hosts[0].shared.clone()];
+        let found = [Answered {
+            at: Some(("100.64.0.7".into(), port)),
+            who: None,
+        }];
+        let (up, changed) = with_shared(&mut hosts, fresh, |known| known.settle(&asked, &found));
+        assert_eq!((up, changed), (vec![true], true));
+        assert_eq!(
+            (hosts[0].addr.as_str(), hosts[0].exit_action),
+            ("100.64.0.7", ExitAction::Sleep)
+        );
     }
 
     /// The upsert keeps a record's ML-DSA-87 pin, and the pairing then writes its own over
