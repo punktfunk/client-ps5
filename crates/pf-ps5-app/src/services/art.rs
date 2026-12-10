@@ -38,7 +38,15 @@ fn cache_dir(host: &str, port: u16) -> PathBuf {
 /// The filesystem work runs on its own thread: the caller is the menu's bring-up or a keypress
 /// (`console::model::Service`), and unlinking a stale host's quota is up to ~190 files.
 pub fn reconcile_host_caches(known: &[crate::core::model::KnownHost]) {
-    let keep: HashSet<String> = known.iter().map(|h| host_key(&h.addr, h.port)).collect();
+    // Every address a host has: its covers wait for it at the one it is not at now.
+    let keep: HashSet<String> = known
+        .iter()
+        .flat_map(|h| {
+            let given = h.added_addrs.iter().map(|a| host_key(&a.addr, a.port));
+            let left = h.prev_addrs.iter().map(|a| host_key(a, h.port));
+            std::iter::once(host_key(&h.addr, h.port)).chain(given).chain(left)
+        })
+        .collect();
     std::thread::Builder::new()
         .name("pf-art-gc".into())
         .spawn(move || {

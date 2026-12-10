@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use pf_client_core::display_targets::{Pick, Targets};
 use pf_client_core::library::GameOverrides;
+use pf_client_core::trust::{self, Answered, HostEdit, TypedAdd};
 use pf_console_ui::{
     ConsoleCmd, ConsoleHandles, HostAction, HostRow, LibraryGame, LibraryPhase, PairPhase, PairStatus, RequestKey,
     SpeedPhase, Stale, WakeStatus,
@@ -84,8 +85,10 @@ fn chip(p: &pf_client_core::presets::StreamPreset) -> pf_console_ui::PresetChip 
 /// row is exactly where positional access stops being readable.
 struct SweepTarget {
     key: String,
-    addr: String,
-    port: u16,
+    /// The record as saved when the sweep began: every address it is asked at.
+    host: trust::KnownHost,
+    /// Where the host advertises on this network, asked before its saved address.
+    advert: Option<(String, u16)>,
     mgmt: u16,
     fingerprint: Option<[u8; 32]>,
     /// The host's ML-DSA-87 pin, which picks the certificates the management calls go out on.
@@ -101,6 +104,9 @@ struct Swept {
     online: bool,
     rights: Option<PowerRights>,
     screens: Option<Option<Targets>>,
+    /// The record asked and where it answered, for [`Service::settle_sweep`].
+    asked: trust::KnownHost,
+    found: Answered,
 }
 
 pub(crate) struct Service {
@@ -125,6 +131,11 @@ pub(crate) struct Service {
     pq_kept: Receiver<([u8; 32], PqPin)>,
     sweep: Option<Receiver<Swept>>,
     last_sweep: Option<Instant>,
+    /// What the sweep in flight asked and found, settled when it ends.
+    swept: Vec<(trust::KnownHost, Answered)>,
+    /// Typed addresses and the certificate that answered at each, from [`Self::save_host`].
+    typed_tx: Sender<(HostEdit, Option<String>)>,
+    typed: Receiver<(HostEdit, Option<String>)>,
     /// When [`Self::tick`] last did its work — see [`SERVICE_EVERY`].
     last_tick: Option<Instant>,
     rows_revision: Option<u64>,
@@ -152,6 +163,7 @@ impl Service {
         store.with(|s| crate::services::art::reconcile_host_caches(&s.known_hosts));
         let (picked_tx, picked) = std::sync::mpsc::channel();
         let (pq_kept_tx, pq_kept) = std::sync::mpsc::channel();
+        let (typed_tx, typed) = std::sync::mpsc::channel();
         Self {
             handles,
             store,
@@ -167,6 +179,9 @@ impl Service {
             pq_kept,
             sweep: None,
             last_sweep: None,
+            swept: Vec::new(),
+            typed_tx,
+            typed,
             last_tick: None,
             rows_revision: None,
             rows_dirty: true,
@@ -224,6 +239,7 @@ impl Service {
         self.discovered.retain(|(_, at)| at.elapsed() < ADVERT_FOR);
         self.rows_dirty |= self.discovered.len() != heard;
         self.drain_sweep();
+        self.drain_typed();
         self.drain_games();
         self.drain_art();
         self.drain_pair();
@@ -869,29 +885,49 @@ impl Service {
 
     // ---- the host list -----------------------------------------------------------------
 
+    /// Saves a typed address by the shared store's rule (`trust::KnownHosts::add_answering`),
+    /// once a worker has asked who answers there: [`Self::drain_typed`] takes the answer. The
+    /// handshake proves the answerer holds the certificate it shows, so a saved host that
+    /// answers gets the address on its card and pairs no second time.
     fn save_host(&mut self, name: String, addr: String, port: u16) {
-        let (addr, port) = typed(addr, port);
-        self.store.edit(|state| {
-            // Keyed by address, not fingerprint: a hand-typed host has none yet, so an
-            // fp-keyed upsert would collide every one of them onto the same record.
-            if let Some(h) = state.known_hosts.iter_mut().find(|h| h.addr == addr && h.port == port) {
-                if !name.is_empty() {
-                    h.name = name;
-                }
-            } else {
-                state.known_hosts.push(KnownHost {
-                    shared: pf_client_core::trust::KnownHost {
-                        name: if name.is_empty() { addr.clone() } else { name },
-                        addr,
-                        port,
-                        ..Default::default()
-                    },
-                    ..KnownHost::default()
+        let edit = HostEdit::typed(name, addr, port);
+        let tx = self.typed_tx.clone();
+        std::thread::Builder::new()
+            .name("pf-console-typed".into())
+            .spawn(move || {
+                let addr = edit.addr.as_deref().unwrap_or_default();
+                let port = edit.port.unwrap_or_default();
+                let who = NativeClient::probe_identity(addr, port, trust::ADD_PROBE_TIMEOUT);
+                let _ = tx.send((edit, who.map(|fp| trust::hex(&fp))));
+            })
+            .ok();
+    }
+
+    fn drain_typed(&mut self) {
+        let asked: Vec<_> = self.typed.try_iter().collect();
+        for (edit, who) in asked {
+            let mut joined = None;
+            self.store.edit(|state| {
+                let added = store::with_shared(&mut state.known_hosts, FRESH, |known| {
+                    known.add_answering(&edit, who.as_deref())
                 });
+                match added {
+                    Ok(TypedAdd::Joined { name, changed }) => {
+                        joined = Some(name);
+                        changed
+                    }
+                    Ok(TypedAdd::Saved(_)) => true,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "console: typed host not saved");
+                        false
+                    }
+                }
+            });
+            if let Some(name) = joined {
+                self.notice(pf_l10n::client::hosts_address_joined(&name));
             }
-            true
-        });
-        self.last_sweep = None;
+            self.last_sweep = None;
+        }
     }
 
     fn update_host(&mut self, key: &str, name: String, addr: String, port: u16) {
@@ -905,8 +941,12 @@ impl Service {
             // silently unpair a host somebody only renamed.
             let h = &mut state.known_hosts[i];
             h.name = if name.trim().is_empty() { addr.clone() } else { name };
-            h.addr = addr;
-            h.port = port;
+            // A person's edit: the new address is theirs, in place of the one edited.
+            h.apply_edit(&HostEdit {
+                addr: Some(addr),
+                port: Some(port),
+                ..Default::default()
+            });
             true
         });
         if edited {
@@ -961,10 +1001,11 @@ impl Service {
                     .screens
                     .get(&key)
                     .is_none_or(|(at, _)| at.elapsed() >= screens::REFRESH_FLOOR);
+                let advert = self.adverts().find(|d| same_host(h, d));
                 SweepTarget {
                     key,
-                    addr: h.addr.clone(),
-                    port: h.port,
+                    host: h.shared.clone(),
+                    advert: advert.map(|d| (d.addr.clone(), d.port)),
                     mgmt: h.mgmt_port.unwrap_or(DEFAULT_MGMT_PORT),
                     fingerprint: h.fingerprint(),
                     pq: h.pq(),
@@ -979,27 +1020,34 @@ impl Service {
         let (tx, rx) = std::sync::mpsc::channel();
         self.sweep = Some(rx);
         let p256 = self.identity.clone();
-        // One thread for the whole sweep, probing sequentially: the host count is a handful,
-        // and a thread per host would spike this SoC's three cores for a presence dot.
+        // One thread for the whole sweep, one host after another: the host count is a
+        // handful, and a thread per host would spike this SoC's three cores for a presence
+        // dot. A host's own addresses are asked together (`trust::ask_known`), a few at most.
         std::thread::Builder::new()
             .name("pf-console-sweep".into())
             .spawn(move || {
                 for t in targets {
-                    let online = punktfunk_core::client::NativeClient::probe(&t.addr, t.port, budget::PROBE);
+                    let advert = |_: &trust::KnownHost| t.advert.clone();
+                    let asked = std::slice::from_ref(&t.host);
+                    let found = (trust::ask_known(asked, &advert, budget::PROBE).pop()).unwrap_or_default();
+                    let online = found.at.is_some();
+                    let at = found.at.as_ref().map_or(t.host.addr.as_str(), |(addr, _)| addr);
                     // Only a paired host that answered has anything to say about power or
                     // screens, and only that pairing's own access mask decides it.
                     let asks = online && t.fingerprint.is_some();
                     let (identity, pin) = store::mgmt_certs(&p256, t.fingerprint, t.pq);
                     let rights = asks
-                        .then(|| power::probe_rights(&t.addr, t.mgmt, identity, pin).ok())
+                        .then(|| power::probe_rights(at, t.mgmt, identity, pin).ok())
                         .flatten();
-                    let screens = (asks && t.screens_due).then(|| screens::fetch(&t.addr, t.mgmt, identity, pin));
+                    let screens = (asks && t.screens_due).then(|| screens::fetch(at, t.mgmt, identity, pin));
                     if tx
                         .send(Swept {
                             key: t.key,
                             online,
                             rights,
                             screens,
+                            asked: t.host,
+                            found,
                         })
                         .is_err()
                     {
@@ -1008,6 +1056,20 @@ impl Service {
                 }
             })
             .ok();
+    }
+
+    /// Writes what the finished sweep found by the shared store's rule
+    /// (`trust::KnownHosts::settle`): a host moves to where it answered, and a card typed at
+    /// an address a saved host answers folds into that host's card.
+    fn settle_sweep(&mut self) {
+        let (asked, found): (Vec<_>, Vec<_>) = std::mem::take(&mut self.swept).into_iter().unzip();
+        let changed = self
+            .store
+            .edit(|state| store::with_shared(&mut state.known_hosts, FRESH, |known| known.settle(&asked, &found).1));
+        if changed {
+            // A card went or a host moved: the pips are for the list as it was.
+            self.last_sweep = None;
+        }
     }
 
     fn drain_sweep(&mut self) {
@@ -1021,6 +1083,7 @@ impl Service {
                         let old = self.screens.insert(s.key.clone(), (Instant::now(), answer.clone()));
                         self.rows_dirty |= old.map(|(_, t)| t) != Some(answer);
                     }
+                    self.swept.push((s.asked, s.found));
                     let was_online = self.reachable.insert(s.key.clone(), s.online);
                     let old_rights = match s.rights {
                         Some(r) => self.rights.insert(s.key, r),
@@ -1037,6 +1100,7 @@ impl Service {
         }
         if done {
             self.sweep = None;
+            self.settle_sweep();
         }
     }
 
@@ -1208,10 +1272,13 @@ fn pq_offer() -> Option<(&'static str, &'static str)> {
     store::pq_identity().map(|pq| (pq.0.as_str(), pq.1.as_str()))
 }
 
-/// Whether a saved record and a live advert are the same host: one address, and no pin on
-/// either side that names another host. A dual-boot box's two systems share the address.
+/// Whether a saved record and a live advert are the same host. Two known pins settle it,
+/// wherever each is: a host saved at its VPN address advertises at its address on this
+/// network, and a dual-boot box's two systems share one address. The address decides only
+/// when a side has no pin.
 fn same_host(h: &KnownHost, d: &DiscoveredHost) -> bool {
-    (h.addr.as_str(), h.port) == (d.addr.as_str(), d.port) && h.names(&d.fp_hex, "") != Some(false)
+    h.names(&d.fp_hex, "")
+        .unwrap_or((h.addr.as_str(), h.port) == (d.addr.as_str(), d.port))
 }
 
 /// Copies what an advert carries onto the saved record of its host; `true` if anything changed.
@@ -1493,9 +1560,12 @@ fn to_model(games: &[GameEntry]) -> Vec<LibraryGame> {
 
 /// A form's address as the store keeps it: bare, a pasted port in place of the field's.
 fn typed(addr: String, port: u16) -> (String, u16) {
-    let edit = pf_client_core::trust::HostEdit::typed(String::new(), addr, port);
+    let edit = HostEdit::typed(String::new(), addr, port);
     (edit.addr.unwrap_or_default(), edit.port.unwrap_or(port))
 }
+
+/// What a record the shared store makes starts with of this console's own: the defaults.
+const FRESH: (bool, ExitAction) = (false, ExitAction::None);
 
 #[cfg(test)]
 mod tests {
@@ -1506,5 +1576,30 @@ mod tests {
         assert_eq!(typed(" desk.lan:9800 "), ("desk.lan".into(), 9800));
         assert_eq!(typed("[fd00::1]"), ("fd00::1".into(), 9777));
         assert_eq!(typed("192.168.1.20"), ("192.168.1.20".into(), 9777));
+    }
+
+    /// A host saved at its VPN address is the one advertising at home, not a second card.
+    /// With no pin on the record, the address decides.
+    #[test]
+    fn an_advert_is_its_saved_host_by_pin_wherever_it_is() {
+        use super::{same_host, DiscoveredHost, KnownHost};
+        let pin = "ab".repeat(32);
+        let advert = DiscoveredHost {
+            name: "Desk".into(),
+            addr: "192.168.1.9".into(),
+            port: 9777,
+            mgmt_port: None,
+            mac: Vec::new(),
+            os: String::new(),
+            fp_hex: pin.clone(),
+        };
+        let mut saved = KnownHost::default();
+        (saved.addr, saved.port, saved.fp_hex) = ("100.64.0.7".into(), 9777, pin);
+        assert!(same_host(&saved, &advert));
+        saved.fp_hex = "cd".repeat(32);
+        saved.addr = "192.168.1.9".into();
+        assert!(!same_host(&saved, &advert), "the other system at that address");
+        saved.fp_hex.clear();
+        assert!(same_host(&saved, &advert));
     }
 }
