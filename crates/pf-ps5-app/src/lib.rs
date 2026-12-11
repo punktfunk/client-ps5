@@ -70,7 +70,8 @@ pub fn title() -> Title {
         notices: NOTICES,
         // A DualSense's labels sit where the wire's do: Cross confirms, Circle backs.
         face: [BTN_A, BTN_B, BTN_X, BTN_Y],
-        own_pads: &[],
+        // The pad in hand comes first on the dial.
+        own_pads: &[pf_console_app::core::model::GamepadType::DualSense],
         abr_max_mbps: Some(ABR_MAX_MBPS),
         abr_probe_kbps: Some(ABR_PROBE_KBPS),
     }
