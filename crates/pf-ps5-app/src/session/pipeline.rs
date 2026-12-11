@@ -107,8 +107,9 @@ pub(super) struct Opener {
 
 impl Opener {
     /// A decoder for the stream's live format. A refused open asks the host to stream on without
-    /// that codec and opens the one it moves to; `Some` is then that codec's first frame. An
-    /// H.264 open asks for 60 Hz where the mode outruns the decoder.
+    /// that codec and opens the one it moves to; `Some` is then that codec's first frame. Each
+    /// open tells the host whether a wave heals the decoder. An H.264 open asks for 60 Hz where
+    /// the mode outruns the decoder.
     pub(super) fn open(
         &mut self,
         client: &NativeClient,
@@ -129,6 +130,7 @@ impl Opener {
                         spec.bit_depth,
                         spec.color,
                     );
+                    client.set_wave_heals(sink.caps().wave_heals);
                     if spec.codec == punktfunk_core::quic::CODEC_H264 {
                         super::connect::cap_h264(client);
                     }

@@ -15,9 +15,8 @@ mod pipeline;
 pub mod probe;
 mod pump;
 mod stage;
-mod stats;
 mod timeline;
 
 pub use connect::{connect, ConnectAttempt, ConnectParams, Connected, InputSender};
+pub use pf_console_app::session::StreamStats;
 pub use pipeline::Media;
-pub use stats::StreamStats;

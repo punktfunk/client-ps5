@@ -200,7 +200,9 @@ mod tests {
         }
 
         fn feed(&self, samples: Samples<'_>, host_pts_ns: u64) -> Result<()> {
-            let Samples::F32(pcm) = samples;
+            let Samples::F32(pcm) = samples else {
+                panic!("the stage feeds PCM");
+            };
             self.0.lock().unwrap().push((pcm.len(), host_pts_ns));
             Ok(())
         }

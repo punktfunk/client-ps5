@@ -19,6 +19,7 @@ use pf_ps5_sys::kernel::*;
 use pf_ps5_sys::videodec2::*;
 use pf_ps5_vk::{GpuDevice, Picture, Planes, VideoSlot};
 use punktfunk_core::quic;
+use punktfunk_core::reanchor::DecoderClass;
 
 /// Frame slots the decoder writes into; a slot is free again once its copy has finished.
 const FRAME_SLOTS: usize = 4;
@@ -901,6 +902,10 @@ impl VideoSink for Vd2Sink {
             partial_au: false,
             flush: false,
             intra_only: false,
+            holds_pts: false,
+            plane_paced: false,
+            decoder_class: DecoderClass::Strict,
+            wave_heals: false,
         }
     }
 

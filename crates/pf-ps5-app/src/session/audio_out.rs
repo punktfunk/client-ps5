@@ -116,7 +116,9 @@ impl AudioSink for AudioOutSink {
     }
 
     fn feed(&self, samples: Samples<'_>, _host_pts_ns: u64) -> Result<()> {
-        let Samples::F32(pcm) = samples;
+        let Samples::F32(pcm) = samples else {
+            anyhow::bail!("AudioOut plays PCM only");
+        };
         let mut ring = self.shared.ring.lock().expect("audio ring poisoned");
         ring.samples.extend(pcm.iter().copied());
         drop(ring);

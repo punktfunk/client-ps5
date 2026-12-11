@@ -457,8 +457,8 @@ mod tests {
             VideoSinkCaps {
                 pts: true,
                 partial_au: true,
-                flush: false,
                 intra_only: self.intra_only,
+                ..VideoSinkCaps::FEED_ONLY
             }
         }
         fn feed(&self, _au: &[u8], _pts_ns: u64, _flags: crate::core::media::FeedFlags) -> anyhow::Result<()> {
