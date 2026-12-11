@@ -191,6 +191,9 @@ pub fn mgmt_certs(
 }
 
 #[cfg(test)]
+mod stored_data;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
