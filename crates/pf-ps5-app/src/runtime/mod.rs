@@ -1,7 +1,7 @@
 //! The title's life: start-up, then the menu and the stream in turn, then the one exit.
 //!
 //! [`run`] never returns. The console records a title that returns from `main` as a crash, so
-//! every way out goes through [`crate::platform::Lifecycle::exit`] after the logs are flushed.
+//! every way out goes through [`pf_console_app::platform::Lifecycle::exit`] after the logs are flushed.
 
 mod connect;
 mod hud;
@@ -13,10 +13,10 @@ pub mod testrun;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::platform::{Display, Lifecycle, Pads, Platform, SystemEvent};
 use crate::services::power::ExitPlan;
 use crate::services::store;
 use crate::session::{self, Media};
+use pf_console_app::platform::{Display, Lifecycle, Pads, Platform, SystemEvent};
 
 /// The halves of the platform the loops share, owned by the main thread.
 pub(crate) struct App {
@@ -28,7 +28,7 @@ pub(crate) struct App {
     pub identity: (String, String),
     /// A scripted run from `test-run.json`, taken at start-up.
     pub test_run: Option<testrun::TestRun>,
-    pub device: crate::platform::DeviceInfo,
+    pub device: pf_console_app::platform::DeviceInfo,
 }
 
 impl App {
@@ -41,7 +41,8 @@ impl App {
             match event {
                 SystemEvent::Suspend => SUSPENDED.store(true, Ordering::Relaxed),
                 SystemEvent::Resume => SUSPENDED.store(false, Ordering::Relaxed),
-                SystemEvent::FocusLost | SystemEvent::FocusGained => {}
+                // The docked or undocked console is the Switch's; a PS5 never reports it.
+                SystemEvent::FocusLost | SystemEvent::FocusGained | SystemEvent::OperationMode(_) => {}
             }
         }
         events
@@ -182,7 +183,7 @@ fn alternate(app: &mut App) -> Option<ExitPlan> {
     }
 }
 
-/// The system's font files ([`crate::platform::DeviceInfo::fonts`]) as faces for the kit's
+/// The system's font files ([`pf_console_app::platform::DeviceInfo::fonts`]) as faces for the kit's
 /// fallback. A file that is missing or not a face is logged and left out: the kit refuses all
 /// faces for one bad one.
 fn system_faces(paths: &[std::path::PathBuf]) -> Vec<Vec<u8>> {

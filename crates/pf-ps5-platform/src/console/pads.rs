@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use pf_ps5_app::platform::{PadFeedback, PadSample, Pads};
+use pf_console_app::platform::{PadFeedback, PadSample, Pads};
 use pf_ps5_sys::pad::*;
 use pf_ps5_sys::user::*;
 
@@ -120,6 +120,8 @@ impl Pads for Ps5Pads {
                         scePadSetTriggerEffect(handle, &p);
                     }
                 }
+                // A game's Switch rumble report: the host never sends one to a DualSense.
+                PadFeedback::Hd(_) => {}
                 PadFeedback::Haptics(on) => {
                     // The motors stop before the coils change hands.
                     scePadSetVibration(handle, &ScePadVibrationParam::default());

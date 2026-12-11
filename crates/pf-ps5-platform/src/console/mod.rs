@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
 use pf_ps5_app::core::caps::VideoCaps;
 use pf_ps5_app::core::media::VideoSink;
-use pf_ps5_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
 use punktfunk_core::quic;
 
@@ -62,6 +62,11 @@ fn entry() -> ash::Entry {
     }
 }
 
+/// The highest pixel rate Videodec2 decodes as H.264: 4K60. It takes one picture at a time, 13.5 ms
+/// of 16.7 at 4K60 and 9-17 ms of 8.3 at 4K120, where the queue it leaves behind is flushed every
+/// 2 s and read as congestion down to 2 Mbps (`docs/NOTES.md`).
+const H264_MAX_PIXELS_PER_SECOND: u64 = 3840 * 2160 * 60;
+
 /// `PyroWave` on the GPU, H.264/HEVC through `Videodec2`.
 struct Ps5Video {
     pyro: PyroLane,
@@ -85,6 +90,24 @@ impl VideoDecoders for Ps5Video {
         } else {
             self.vd2.open(spec)
         }
+    }
+
+    fn lane_name(&self, codec: u8) -> &'static str {
+        if codec == quic::CODEC_PYROWAVE {
+            "PyroWave (GPU)"
+        } else {
+            "Videodec2"
+        }
+    }
+
+    /// Eight, not the host's four: Videodec2 spreads a picture's slices across its cores, and
+    /// 4K120 HEVC decodes 0.6-0.8 ms faster and holds 60 Mbit/s.
+    fn slices(&self) -> u8 {
+        8
+    }
+
+    fn max_pixel_rate(&self, codec: u8) -> Option<u64> {
+        (codec == quic::CODEC_H264).then_some(H264_MAX_PIXELS_PER_SECOND)
     }
 }
 
@@ -205,6 +228,7 @@ fn bring_up() -> Result<Platform> {
             .map_or_else(String::new, |v| format!("{:x}.{:02x}", v >> 24, (v >> 16) & 0xff)),
         gpu: format!("{} (mesa {MESA_PIN})", dev.name),
         ui: presenter.ui(),
+        applet_mode: false,
         fonts: system_fonts(languages.first().map(String::as_str)),
         languages,
     };

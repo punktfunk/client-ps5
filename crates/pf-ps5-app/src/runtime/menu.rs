@@ -16,11 +16,11 @@ use super::{testrun, App, UiOutcome, SUSPENDED};
 use crate::core::model::GamepadType;
 use crate::core::perf::{ArtSnapshot, Perf};
 use crate::core::settings::ConsoleSettings;
-use crate::platform::{PadKind, PadSample};
 use crate::services::discovery::Discovery;
 use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, StateWriter};
 use crate::ui::service::{Browse, Client, Service};
+use pf_console_app::platform::{PadKind, PadSample};
 
 /// The third-party notices `build.rs` writes, deflated, for the Licences screen.
 const NOTICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/notices.deflate"));
@@ -125,7 +125,7 @@ pub(super) fn run(
     if let Some(notice) = notice {
         handles.console.set_notice(notice);
     }
-    app.display.set_stream(false, crate::platform::Fit::Contain);
+    app.display.set_stream(false, pf_console_app::platform::Fit::Contain);
 
     let mut perf = Perf::new();
     let mut menu_pads = MenuPads::default();
@@ -182,7 +182,7 @@ pub(super) fn run(
                     let what = format!("{title} on {}:{}", want.addr, want.port);
                     let overlay = app.test_run.as_ref().and_then(|run| run.settings.as_ref());
                     // Drops what an ended or cancelled session published after its stream left.
-                    app.display.set_stream(false, crate::platform::Fit::Contain);
+                    app.display.set_stream(false, pf_console_app::platform::Fit::Contain);
                     match connect::start(&store, &app.media, &app.identity, &want, native, overlay) {
                         Ok(started) => {
                             tracing::info!("console: launching {what}");
@@ -275,7 +275,8 @@ fn pad_label(batch: &[PadSample]) -> Option<&'static str> {
     batch.first().map(|s| match s.kind {
         PadKind::DualSense => "DualSense",
         PadKind::DualSenseEdge => "DualSense Edge",
-        PadKind::Other => pf_l10n::console::console_pad_fallback_name(),
+        // The Switch's pads are never a PS5's.
+        _ => pf_l10n::console::console_pad_fallback_name(),
     })
 }
 

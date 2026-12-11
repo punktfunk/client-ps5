@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use punktfunk_core::audio::{crossfade_drop, crossfade_insert, JitterPolicy, JitterTuning};
 
 use crate::core::media::{AudioFormat, AudioSink, Samples};
-use crate::platform::AudioPort;
+use pf_console_app::platform::AudioPort;
 
 /// No base target: the policy's floor (one 5.33 ms `AudioOut` grain plus a packet) is the depth,
 /// and only underruns grow it. The ceilings and the de-prime stay WASAPI's, so a Wi-Fi link still
@@ -193,8 +193,8 @@ fn fill(ring: &mut Ring, grain: &mut [f32], underruns: &AtomicU64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::fake::FakeAudio;
-    use crate::platform::AudioOut;
+    use pf_console_app::platform::fake::FakeAudio;
+    use pf_console_app::platform::AudioOut;
 
     /// Fed audio comes out of the port in whole grains, primed before the first non-silent one.
     #[test]

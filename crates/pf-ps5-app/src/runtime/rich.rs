@@ -6,7 +6,7 @@ use punktfunk_core::quic::RichInput;
 
 use super::pads::{resolve_kind, SLOTS};
 use crate::core::model::GamepadType;
-use crate::platform::{PadSample, PadTouch};
+use pf_console_app::platform::{PadSample, PadTouch};
 
 #[derive(Default)]
 struct Slot {
@@ -89,10 +89,13 @@ fn contact(pad: u8, finger: usize, touch: Option<PadTouch>) -> RichInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::PadMotion;
+    use pf_console_app::platform::{PadKind, PadMotion};
 
     fn touching(ids: &[u8]) -> PadSample {
-        let mut sample = PadSample::default();
+        let mut sample = PadSample {
+            kind: PadKind::DualSense,
+            ..PadSample::default()
+        };
         for (slot, &id) in sample.touch.iter_mut().zip(ids) {
             *slot = Some(PadTouch {
                 id,
@@ -166,6 +169,7 @@ mod tests {
     fn the_hosts_xbox_pad_gets_no_motion() {
         let mut rich = RichPads::default();
         let sample = PadSample {
+            kind: PadKind::DualSense,
             motion: Some(PadMotion::default()),
             ..PadSample::default()
         };

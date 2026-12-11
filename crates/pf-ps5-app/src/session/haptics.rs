@@ -14,7 +14,7 @@ use punktfunk_core::audio::pad_mix::{
 };
 use punktfunk_core::client::NativeClient;
 
-use crate::platform::{AudioOut, AudioPort};
+use pf_console_app::platform::{AudioOut, AudioPort};
 
 /// Which pads' haptics frames are arriving right now, by wire pad.
 pub static COILS: HapticsLiveness = HapticsLiveness::new();

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use ash::vk;
 use pf_client_video::video_color::csc_rows;
-use pf_ps5_app::platform::{Display, Fit, FrameReport, Refresh, Rgba};
+use pf_console_app::platform::{Display, Fit, FrameReport, Refresh, Rgba};
 
 use crate::device::GpuDevice;
 use crate::output::Output;
@@ -437,7 +437,7 @@ impl Display for Presenter {
         // Waits out the last flip's vblank, so the picture taken after it is the newest by then.
         let index = self.output.acquire(ready)?;
         let mut report = FrameReport {
-            unseen_pictures: self.slot.unseen(),
+            replaced: self.slot.unseen(),
             ..FrameReport::default()
         };
         if self.stream.is_some() {
@@ -617,10 +617,12 @@ impl Display for Presenter {
     }
 }
 
-/// The overlay's display stage: decoded → handed to scan-out, on the session's HUD.
+/// A new picture reached scan-out: its capture-to-glass time goes to the audio route, and its
+/// decode-to-present stage to the session's overlay.
 fn note_displayed(picture: &Picture) {
+    let now = u64::try_from(punktfunk_core::client::now_realtime_ns()).unwrap_or(0);
+    picture.video_e2e.note(picture.pts_ns, now);
     if let Some(hud) = &picture.hud {
-        let now = u64::try_from(punktfunk_core::client::now_realtime_ns()).unwrap_or(0);
         hud.note_displayed(picture.pts_ns, picture.decoded_ns, now, now);
     }
 }

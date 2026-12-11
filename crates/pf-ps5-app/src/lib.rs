@@ -2,13 +2,12 @@
 //!
 //! Layered, dependencies pointing inward: `core` (domain, no I/O) ← `services` (store, discovery,
 //! pinned TLS, art) ← `session` (streaming on punktfunk-core) ← `ui` (the shared console's
-//! service) ← `runtime` (the menu and stream loops). `platform` holds the seams the binary fills
-//! with the console's or a dev box's implementations; nothing here names either.
+//! service) ← `runtime` (the menu and stream loops). The seams the binary fills with the console's
+//! or a dev box's implementations are `pf_console_app::platform`; nothing here names either.
 #![forbid(unsafe_code)]
 
 pub mod core;
 pub use pf_console_app::logger;
-pub mod platform;
 pub mod runtime;
 pub mod services;
 pub mod session;

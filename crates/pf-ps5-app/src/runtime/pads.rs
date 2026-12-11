@@ -17,7 +17,7 @@ use punktfunk_core::input::{gamepad, key_vk, InputEvent, InputKind};
 
 use crate::core::dial::{PadDial, PadRoute};
 use crate::core::model::GamepadType;
-use crate::platform::{PadKind, PadSample};
+use pf_console_app::platform::{PadKind, PadSample};
 
 /// Slots the console reports: one per signed-in user.
 pub const SLOTS: usize = 4;
@@ -621,6 +621,7 @@ mod tests {
     fn pad(buttons: u32) -> PadSample {
         PadSample {
             slot: 0,
+            kind: PadKind::DualSense,
             buttons,
             ..PadSample::default()
         }

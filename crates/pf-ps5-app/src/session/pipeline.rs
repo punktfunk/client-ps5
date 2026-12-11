@@ -11,7 +11,6 @@ use punktfunk_core::session::Frame;
 use punktfunk_core::PunktfunkError;
 
 use crate::core::media::{AudioSink, VideoSink};
-use crate::platform::{AudioOut, StreamSpec, VideoDecoders};
 use crate::services::join::{join_with_timeout, SHUTDOWN_JOIN_TIMEOUT};
 use crate::session::audio::AudioStage;
 use crate::session::audio_out::AudioOutSink;
@@ -19,6 +18,7 @@ use crate::session::connect::ConnectParams;
 use crate::session::pump::{spawn_audio_feed, Reformat, VideoPump};
 use crate::session::stage::{SinkConfig, VideoStage};
 use crate::session::StreamStats;
+use pf_console_app::platform::{AudioOut, StreamSpec, VideoDecoders};
 
 /// The platform's media halves a session builds on.
 #[derive(Clone)]
@@ -158,7 +158,10 @@ fn spec_of(client: &NativeClient) -> StreamSpec {
         bit_depth: format.bit_depth,
         chroma444: format.chroma_format == punktfunk_core::quic::CHROMA_IDC_444,
         shard_payload: client.shard_payload as usize,
+        // The presenter's one slot always shows the newest picture.
+        smoothing: 0,
         hud: client.hud_shared(),
+        video_e2e: pf_console_app::platform::VideoE2e::new(client.video_e2e_shared(), client.clock_offset_shared()),
     }
 }
 

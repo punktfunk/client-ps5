@@ -28,8 +28,8 @@ use super::testrun::Scenario;
 use super::{App, StreamOutcome};
 use crate::core::model::GamepadType;
 use crate::core::settings::ConsoleSettings;
-use crate::platform::{Fit, PadFeedback, PadSample, Pads, SystemEvent};
 use crate::session::{Connected, InputSender};
+use pf_console_app::platform::{Fit, PadFeedback, PadSample, Pads, SystemEvent};
 
 /// Input thread cadence: 250 Hz, under the pad's own report rate.
 const INPUT_PERIOD: Duration = Duration::from_millis(4);
@@ -363,7 +363,7 @@ fn stream(
     };
     let mut hud = StatsOverlay::new(initial_tier, settings.advanced_stats);
     connected.set_hud_enabled(initial_tier != StatsVerbosity::Off);
-    let decoder = lane_name(connected.client().codec);
+    let decoder = app.media.video.lane_name(connected.client().codec);
     let scale = (height as f32 / 800.0).clamp(0.75, 3.0);
     app.display.set_stream(true, Fit::Contain);
 
@@ -664,11 +664,11 @@ struct StreamPerf {
 }
 
 impl StreamPerf {
-    fn note(&mut self, report: &crate::platform::FrameReport) {
+    fn note(&mut self, report: &pf_console_app::platform::FrameReport) {
         self.frames += 1;
         self.missed += u64::from(report.missed);
         self.pictures += u64::from(report.new_picture);
-        self.unseen += u64::from(report.unseen_pictures);
+        self.unseen += u64::from(report.replaced);
         if let Some(us) = report.decode_to_present_us {
             if self.decode_to_present_us.len() < 1 << 16 {
                 self.decode_to_present_us.push(us);
@@ -729,14 +729,6 @@ fn end_test_run(app: &mut App, ok: bool, detail: &str) -> Option<StreamOutcome> 
     let run = app.test_run.take().filter(|r| r.scenario == Scenario::Stream)?;
     run.finish(app, ok, detail);
     Some(StreamOutcome::Quit)
-}
-
-fn lane_name(codec: u8) -> &'static str {
-    if codec == punktfunk_core::quic::CODEC_PYROWAVE {
-        "PyroWave (GPU)"
-    } else {
-        "Videodec2"
-    }
 }
 
 fn fp_hex(fp: &[u8; 32]) -> String {
