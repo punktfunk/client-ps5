@@ -1,5 +1,5 @@
-//! The whole title driven end to end on the fakes. The seams' own contract is
-//! `pf-console-app`'s `tests/seams.rs`.
+//! The whole title driven end to end on the fakes, with the PS5's own [`Title`]. The seams' own
+//! contract is `pf-console-app`'s `tests/seams.rs`.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ fn a_menu_test_run_leaves_a_bundle_and_exits() {
     std::fs::write(storage.data_dir().join("test-run.json"), r#"{"scenario":"menu"}"#).unwrap();
     let dir = storage.data_dir().to_path_buf();
     let title = std::thread::spawn(move || {
-        pf_ps5_app::run(Platform {
+        pf_console_app::run(Platform {
             display: Box::new(FakeDisplay::new(640, 360)),
             video: Arc::new(FakeVideo::default()),
             audio: Arc::new(FakeAudio::default()),
@@ -26,6 +26,7 @@ fn a_menu_test_run_leaves_a_bundle_and_exits() {
                 platform: "fake",
                 ..Default::default()
             },
+            title: pf_ps5_app::title(),
         })
     });
     let exit = title.join().expect_err("the title only leaves through Lifecycle::exit");

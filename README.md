@@ -108,7 +108,7 @@ CI builds both titles on every push to `main` and keeps them as the `title` arti
 
 | Path | What |
 | --- | --- |
-| `crates/pf-ps5-app` | The app: the console UI and the run loop, over the platform seams of `pf-console-app` |
+| `crates/pf-ps5-app` | The PS5's version, pins, notices and `Title`, for the run loop of `pf-console-app` |
 | `crates/pf-ps5-platform` | The console's implementation of those seams |
 | `crates/pf-ps5-host` | The same seams on a developer machine |
 | `crates/pf-ps5-vk` | Vulkan device, presenter and PyroWave lane |

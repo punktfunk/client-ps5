@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use pf_console_app::core::caps::VideoCaps;
+use pf_console_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
 use pf_console_app::platform::fake::{FakeLifecycle, FakePads};
 use pf_console_app::platform::{
     AudioOut, AudioPort, DeviceInfo, Display, Lifecycle, PadKind, Platform, Storage, StreamSpec, SystemEvent,
     VideoDecoders,
 };
-use pf_ps5_app::core::caps::VideoCaps;
-use pf_ps5_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
 use punktfunk_core::reanchor::DecoderClass;
 
 /// How the host platform is asked to run.
@@ -326,6 +326,7 @@ pub fn platform(opts: &Options) -> Result<Platform> {
             languages: Vec::new(),
             fonts: Vec::new(),
         },
+        title: pf_ps5_app::title(),
     })
 }
 

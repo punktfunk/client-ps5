@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use pf_console_app::core::caps::VideoCaps;
+use pf_console_app::core::media::VideoSink;
 use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
-use pf_ps5_app::core::caps::VideoCaps;
-use pf_ps5_app::core::media::VideoSink;
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
 use punktfunk_core::quic;
 
@@ -245,5 +245,6 @@ fn bring_up() -> Result<Platform> {
         lifecycle: Box::new(lifecycle::Ps5Lifecycle),
         log: Some(Box::new(klog::Klog::default())),
         device,
+        title: pf_ps5_app::title(),
     })
 }

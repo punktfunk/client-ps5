@@ -8,5 +8,5 @@
 fn main() -> anyhow::Result<()> {
     let opts = pf_ps5_host::Options::from_env();
     let platform = pf_ps5_host::platform(&opts)?;
-    pf_ps5_app::run(platform)
+    pf_console_app::run(platform)
 }

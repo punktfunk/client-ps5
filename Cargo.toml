@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 tracing.workspace = true
-pf-ps5-app = { path = "crates/pf-ps5-app" }
+pf-console-app.workspace = true
 
 [target.'cfg(target_vendor = "sie")'.dependencies]
 pf-ps5-platform = { path = "crates/pf-ps5-platform" }

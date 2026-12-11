@@ -11,8 +11,8 @@ use anyhow::{bail, Result};
 use ash::vk::{self, Handle as _};
 use pf_client_video::video_color::ColorDesc;
 use pf_client_video::video_pyrowave::PyroWaveDecoder;
+use pf_console_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
 use pf_console_app::platform::{StreamSpec, VideoE2e};
-use pf_ps5_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
 use punktfunk_core::reanchor::DecoderClass;
 
 use crate::device::GpuDevice;

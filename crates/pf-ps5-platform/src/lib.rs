@@ -2,7 +2,7 @@
 //!
 //! The pure halves (pad mapping, trigger translation) build and test anywhere; everything that
 //! calls the console is `cfg(target_vendor = "sie")`. The binary calls [`platform`] once and
-//! hands the result to `pf_ps5_app::run`.
+//! hands the result to `pf_console_app::run`.
 
 pub mod audio_map;
 pub mod fonts;

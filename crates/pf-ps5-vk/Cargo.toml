@@ -19,7 +19,6 @@ tracing.workspace = true
 ash.workspace = true
 skia-safe.workspace = true
 punktfunk-core.workspace = true
-pf-ps5-app = { path = "../pf-ps5-app" }
 pf-console-app.workspace = true
 
 # The shared decoder and CSC shaders. pf-client-video builds on Linux and, with the upstream

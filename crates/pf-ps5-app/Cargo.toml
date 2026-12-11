@@ -1,6 +1,6 @@
 [package]
 name = "pf-ps5-app"
-description = "The PS5 client's application: session, console UI hosting, services and the run loop, over platform seams."
+description = "What only the PS5 title has: its version, pins and notices, and the Title the shared run loop reads."
 version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
