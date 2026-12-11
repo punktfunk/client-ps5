@@ -1160,18 +1160,12 @@ dependencies = [
 name = "pf-ps5-app"
 version = "0.0.1"
 dependencies = [
- "anyhow",
- "image",
  "miniz_oxide 0.8.9",
  "pf-client-core",
  "pf-console-app",
  "pf-console-ui",
- "pf-l10n",
  "punktfunk-core",
- "serde",
  "serde_json",
- "skia-safe",
- "tracing",
 ]
 
 [[package]]

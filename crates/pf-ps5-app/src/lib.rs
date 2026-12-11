@@ -2,12 +2,12 @@
 //! run loop (`pf_console_app::run`) reads. The binaries build a `Platform` with [`title`] in it.
 #![forbid(unsafe_code)]
 
-pub mod core;
-pub mod services;
-pub mod session;
-pub mod ui;
-
 use pf_console_app::platform::Title;
+
+// The saved files a released title left, read by the shared store. Kept beside its fixtures.
+#[cfg(test)]
+#[path = "services/store/stored_data.rs"]
+mod stored_data;
 
 /// The packaged version (`0.1.0+git.abc12345`), threaded in by the Taskfile as `PKG_VERSION`;
 /// a bare `cargo build` falls back to the crate version.

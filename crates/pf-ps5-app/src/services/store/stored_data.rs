@@ -13,10 +13,10 @@ use pf_client_core::settings::PadPrefs;
 
 use punktfunk_core::client::PqPin;
 
-use crate::core::caps::VideoCaps;
-use crate::core::model::KnownHost;
-use crate::services::store::*;
 use crate::VERSION;
+use pf_console_app::core::caps::VideoCaps;
+use pf_console_app::core::model::KnownHost;
+use pf_console_app::services::store::*;
 
 const SETTINGS: &str = include_str!("fixtures/settings.json");
 const WITH_ADDED_ADDRESSES: &str = include_str!("fixtures/settings-with-added-addresses.json");
@@ -56,7 +56,7 @@ fn folder() -> Folder {
     let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("pf-ps5-stored-data-{}", std::process::id()));
-        crate::services::paths::install(crate::app_facts(dir.clone(), VideoCaps::PS5));
+        pf_console_app::services::paths::install(crate::app_facts(dir.clone(), VideoCaps::PS5));
         dir
     });
     assert_eq!(app_dir(), *dir, "another test installed the app folder first");
@@ -146,7 +146,7 @@ fn document() -> Persisted {
     profile.overrides.present_priority = Some("smooth".into());
     profile.overrides.smooth_buffer = Some(2);
 
-    let mut settings = crate::core::settings::default_document();
+    let mut settings = pf_console_app::core::settings::default_document();
     settings.width = 2560;
     settings.height = 1440;
     settings.refresh_hz = 120;
