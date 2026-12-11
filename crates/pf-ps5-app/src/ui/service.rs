@@ -584,9 +584,9 @@ impl Service {
         std::thread::Builder::new()
             .name("pf-console-screen".into())
             .spawn(move || {
-                if let Err(e) = screens::set_pick(&addr, mgmt, &p256_cert, (&identity, pin), &pick) {
-                    tracing::warn!("console: screen pick {pick:?} refused: {e:?}");
-                    console.set_notice(pf_l10n::client::hostcard_action_failed(&label, e));
+                if let Err(why) = screens::put_pick(&addr, mgmt, &p256_cert, &identity, pin, &pick) {
+                    tracing::warn!("console: screen pick {pick:?} refused: {why}");
+                    console.set_notice(pf_l10n::client::hostcard_action_failed(&label, why));
                 }
                 // Whatever the answer, the rows may have moved. A miss keeps the old ones up.
                 if let Some(rows) = screens::fetch(&addr, mgmt, &identity, pin) {

@@ -19,9 +19,6 @@ pf-console-ui.workspace = true
 pf-l10n.workspace = true
 pf-console-app.workspace = true
 skia-safe.workspace = true
-# Library and art fetch over pinned TLS. No ureq backend feature: the provider is named in code.
-ureq = { version = "3.5", features = ["rustls-no-provider", "rustls-webpki-roots"], default-features = false }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 opus = "0.4"
 # Inflates the embedded notices.

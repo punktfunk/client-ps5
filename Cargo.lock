@@ -1166,12 +1166,10 @@ dependencies = [
  "pf-console-ui",
  "pf-l10n",
  "punktfunk-core",
- "rustls",
  "serde",
  "serde_json",
  "skia-safe",
  "tracing",
- "ureq",
 ]
 
 [[package]]
