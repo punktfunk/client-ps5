@@ -1,6 +1,6 @@
 pub use pf_console_app::core::caps;
-pub mod dial;
-pub mod errors;
+pub use pf_console_app::core::dial;
+pub use pf_console_app::core::errors;
 pub use pf_console_app::core::input;
 pub mod media;
 pub use pf_console_app::core::model;

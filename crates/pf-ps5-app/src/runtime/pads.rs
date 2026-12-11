@@ -166,10 +166,11 @@ impl PadRouter {
         }
     }
 
-    /// The dial closed: the host's left stick is centred, so the next sample sends a held one.
+    /// The dial closed: a button still down on a pad stays the dial's until it lifts, and the
+    /// host's left stick is centred, so the next sample sends a held one.
     pub fn dial_closed(&mut self) {
         for slot in self.slots.iter_mut().flatten() {
-            slot.dial.closed();
+            slot.dial.closed(slot.last.buttons);
             (slot.last.lx, slot.last.ly) = (0, 0);
         }
     }
