@@ -1226,45 +1226,25 @@ impl Service {
                 });
                 let client = pq
                     .context("speed test connect")
-                    .and_then(|pq| dial_speed_probe(&addr, port, identity, pin, pq, budget::SPEED_TEST));
-                let probe = client.and_then(|client| {
-                    if let (Some(name), Some(changed)) = (pin, client.pq_pin) {
-                        let _ = kept.send((name, changed));
-                    }
-                    run_speed_probe(&client, |o| {
-                        console.advance_speed(
-                            &key,
-                            SpeedPhase::Progress {
-                                kbps: o.throughput_kbps,
-                            },
-                        );
-                    })
-                });
-                match probe {
-                    Ok(r) => {
-                        let kbps = r.outcome.throughput_kbps;
-                        tracing::info!(
-                            "console: speed test on {host_name} — {kbps} kbps, {:.1}% loss (confirmed={})",
-                            r.outcome.loss_pct,
-                            r.confirmed,
-                        );
-                        console.advance_speed(
-                            &key,
-                            SpeedPhase::Done {
-                                throughput_kbps: kbps,
-                                wall: false,
-                                clean: None,
-                                recommended_kbps: crate::core::model::recommended_bitrate_kbps(kbps),
-                                findings: Vec::new(),
-                            },
-                        );
+                    .and_then(|pq| dial_speed_probe(&addr, port, identity, pin, pq, 0, budget::SPEED_TEST));
+                let phase = match client {
+                    Ok(client) => {
+                        if let (Some(name), Some(changed)) = (pin, client.pq_pin) {
+                            let _ = kept.send((name, changed));
+                        }
+                        run_speed_probe(&client, |kbps| {
+                            console.advance_speed(&key, SpeedPhase::Progress { kbps });
+                        })
                     }
                     Err(e) => {
                         tracing::warn!("console: speed test on {host_name} failed: {e:#}");
-                        let why = crate::core::errors::friendly(&e, pf_l10n::client::speedtest_start_failed());
-                        console.advance_speed(&key, SpeedPhase::Failed(why));
+                        SpeedPhase::Failed(crate::core::errors::friendly(
+                            &e,
+                            pf_l10n::client::speedtest_start_failed(),
+                        ))
                     }
-                }
+                };
+                console.advance_speed(&key, phase);
             })
             .ok();
     }
