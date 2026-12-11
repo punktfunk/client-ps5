@@ -1,7 +1,7 @@
 pub mod art;
 pub use pf_console_app::services::atomic;
 pub use pf_console_app::services::budget;
-pub mod discovery;
+pub use pf_console_app::services::discovery;
 pub use pf_console_app::services::join;
 pub mod library;
 pub mod logs;

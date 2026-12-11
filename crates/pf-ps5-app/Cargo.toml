@@ -13,8 +13,6 @@ anyhow.workspace = true
 tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tracing-subscriber = { version = "0.3", default-features = false, features = ["smallvec", "fmt", "tracing-log", "std"] }
-tracing-appender = "0.2"
 punktfunk-core.workspace = true
 pf-client-core.workspace = true
 pf-console-ui.workspace = true

@@ -101,7 +101,14 @@ pub fn run(platform: Platform) -> ! {
     let facts = crate::core::app_facts(storage.data_dir().to_path_buf(), video.caps());
     crate::services::paths::install(facts);
     // Without a log there is nothing to diagnose a failure from; the title still runs.
-    let flush = crate::logger::init_subscriber(&crate::services::paths::logs_dir(), log).ok();
+    let files = crate::logger::LogFiles {
+        dir: crate::services::paths::logs_dir(),
+        app: "punktfunk-ps5",
+        version: crate::core::VERSION,
+    };
+    // Launch parameters come from the title folder, else the data folder.
+    let launch_dirs = ["/app0".into(), crate::services::paths::app_dir()];
+    let flush = crate::logger::init_subscriber(files, &launch_dirs, log).ok();
     install_panic_hook();
     tracing::info!(
         "punktfunk-ps5 {} on {} ({} firmware {}), gpu {}, ui {}",

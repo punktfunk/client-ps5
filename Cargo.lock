@@ -1171,8 +1171,6 @@ dependencies = [
  "serde_json",
  "skia-safe",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ureq",
 ]
 

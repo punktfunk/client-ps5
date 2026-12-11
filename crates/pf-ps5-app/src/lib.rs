@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod core;
-pub mod logger;
+pub use pf_console_app::logger;
 pub mod platform;
 pub mod runtime;
 pub mod services;

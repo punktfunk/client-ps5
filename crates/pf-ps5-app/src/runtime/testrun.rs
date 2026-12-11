@@ -186,8 +186,7 @@ pub(super) fn menu_step(app: &mut App, frames: u64) -> Option<UiOutcome> {
 
 /// The log as it stands, best-effort: lines still queued in the appender are missing.
 fn copy_log(bundle: &Path) {
-    let logs = crate::services::paths::logs_dir();
-    if let Some(log) = crate::logger::latest_log_file(&logs) {
+    if let Some(log) = crate::logger::latest_log_file() {
         match std::fs::copy(&log, bundle.join("log.txt")) {
             Ok(_) => open_up(&bundle.join("log.txt"), 0o666),
             Err(e) => tracing::warn!("test run: copy log: {e}"),

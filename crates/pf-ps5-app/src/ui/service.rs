@@ -27,7 +27,7 @@ use punktfunk_core::client::{NativeClient, PairedHost, PqPin};
 use punktfunk_core::PunktfunkError;
 
 use crate::core::model::{GameEntry, KnownHost};
-use crate::services::discovery::{DiscoveredHost, Discovery};
+use crate::services::discovery::{self, DiscoveredHost, Discovery};
 use crate::services::library::{self, GamesLoaded, LibraryError, DEFAULT_MGMT_PORT};
 use crate::services::logs::{upload_to_host, HostTarget};
 use crate::services::power::{self, PowerRights};
@@ -45,10 +45,6 @@ const SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// document and allocating a `Vec<HostRow>` — sixty times a second on a console, for a
 /// list that only changes when mDNS says so. Input is still handled every frame.
 const SERVICE_EVERY: Duration = Duration::from_millis(100);
-
-/// How long an advert counts after it was last heard: discovery re-asks at least every
-/// `QUERY_MAX`, and a live host answers each time, so three missed answers mean it left.
-const ADVERT_FOR: Duration = Duration::from_secs(3 * crate::services::discovery::QUERY_MAX.as_secs());
 
 /// The wake loop's budget and cadence — the desktop's, so a host woken from the console and from a
 /// laptop give up at the same moment.
@@ -220,24 +216,17 @@ impl Service {
     /// The background's answers, on the service cadence: adverts, sweeps, games, art, pairing,
     /// the rows a screen pick read back, and the ML-DSA-87 pins a speed test's dial changed.
     fn service(&mut self) {
-        if let Some(discovery) = &mut self.discovery {
-            for host in discovery.poll() {
-                self.rows_dirty = true;
-                self.store.edit(|state| {
-                    let mut changed = false;
-                    for h in state.known_hosts.iter_mut().filter(|h| same_host(h, &host)) {
-                        changed |= learn_advert(h, &host);
-                    }
-                    changed
-                });
-                self.discovered
-                    .retain(|(d, _)| !(d.addr == host.addr && d.port == host.port));
-                self.discovered.push((host, Instant::now()));
-            }
+        let arrived = self.discovery.as_mut().map(Discovery::poll).unwrap_or_default();
+        for host in &arrived {
+            self.store.edit(|state| {
+                let mut changed = false;
+                for h in state.known_hosts.iter_mut().filter(|h| same_host(h, host)) {
+                    changed |= learn_advert(h, host);
+                }
+                changed
+            });
         }
-        let heard = self.discovered.len();
-        self.discovered.retain(|(_, at)| at.elapsed() < ADVERT_FOR);
-        self.rows_dirty |= self.discovered.len() != heard;
+        self.rows_dirty |= discovery::hear(&mut self.discovered, arrived, Instant::now());
         self.drain_sweep();
         self.drain_typed();
         self.drain_games();
@@ -253,7 +242,7 @@ impl Service {
         }
     }
 
-    /// The adverts heard within [`ADVERT_FOR`].
+    /// The adverts heard within [`discovery::ADVERT_FOR`].
     fn adverts(&self) -> impl Iterator<Item = &DiscoveredHost> {
         self.discovered.iter().map(|(d, _)| d)
     }
@@ -1595,13 +1584,18 @@ mod tests {
         use super::{same_host, DiscoveredHost, KnownHost};
         let pin = "ab".repeat(32);
         let advert = DiscoveredHost {
+            key: String::new(),
+            fullname: String::new(),
             name: "Desk".into(),
             addr: "192.168.1.9".into(),
             port: 9777,
+            fp_hex: pin.clone(),
+            pq_hex: String::new(),
+            pair: String::new(),
             mgmt_port: None,
             mac: Vec::new(),
             os: String::new(),
-            fp_hex: pin.clone(),
+            wire: Vec::new(),
         };
         let mut saved = KnownHost::default();
         (saved.addr, saved.port, saved.fp_hex) = ("100.64.0.7".into(), 9777, pin);
