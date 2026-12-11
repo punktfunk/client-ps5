@@ -1,10 +1,10 @@
 pub mod caps;
 pub mod dial;
 pub mod errors;
-pub mod input;
+pub use pf_console_app::core::input;
 pub mod media;
 pub mod model;
-pub mod perf;
+pub use pf_console_app::core::perf;
 pub mod settings;
 
 /// The packaged version (`0.1.0+git.abc12345`), threaded in by the Taskfile as `PKG_VERSION`;
