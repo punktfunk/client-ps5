@@ -14,7 +14,7 @@ use crate::services::power::ExitPlan;
 use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, shared};
 use crate::session::{self, Media};
-use crate::ui::Service;
+use crate::ui::service::Service;
 
 /// A connect in flight. Dropping it cancels the attempt and winds a landed session down off the
 /// calling thread.

@@ -17,9 +17,13 @@ use crate::core::model::GamepadType;
 use crate::core::perf::{ArtSnapshot, Perf};
 use crate::core::settings::ConsoleSettings;
 use crate::platform::{PadKind, PadSample};
+use crate::services::discovery::Discovery;
 use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, StateWriter};
-use crate::ui::Service;
+use crate::ui::service::{Browse, Client, Service};
+
+/// The third-party notices `build.rs` writes, deflated, for the Licences screen.
+const NOTICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/notices.deflate"));
 
 /// Where the title opens: Start in's screen on the default host, the shared rule.
 fn start_entry(service: &Service, store: &ConsoleStore) -> ConsoleEntry {
@@ -52,7 +56,14 @@ pub(super) fn run(
     let writer = Arc::new(StateWriter::spawn(state.clone()));
     let store = Arc::new(ConsoleStore::new(state, writer));
     let handles = ConsoleHandles::new();
-    let mut service = Service::new(handles.clone(), store.clone(), app.identity.clone());
+    let client = Client {
+        build: format!("punktfunk-ps5 {}", crate::core::build_id()),
+        notices: NOTICES,
+        // The speed test's dial offers no video caps.
+        video_caps: 0,
+        browse: Discovery::start().map(|found| Box::new(found) as Box<dyn Browse>),
+    };
+    let mut service = Service::new(handles.clone(), store.clone(), app.identity.clone(), client);
     let caps = crate::core::caps::video_caps();
     let opts = ConsoleOptions {
         device: Device {
@@ -215,7 +226,7 @@ pub(super) fn run(
                 target.pq = Some(pin);
             }
             if connected.is_ok() {
-                store.edit(|s| store::touch_last_used(&mut s.known_hosts, target.fingerprint));
+                service.connected(target.fingerprint);
             }
             break 'ui UiOutcome::Launch(Box::new(ConnectOutcome {
                 connected,
