@@ -11,7 +11,12 @@ use pf_client_core::presets::StreamPreset;
 use pf_client_core::profiles::ProfilePick;
 use pf_client_core::settings::PadPrefs;
 
-use super::*;
+use punktfunk_core::client::PqPin;
+
+use crate::core::caps::VideoCaps;
+use crate::core::model::KnownHost;
+use crate::core::VERSION;
+use crate::services::store::*;
 
 const SETTINGS: &str = include_str!("fixtures/settings.json");
 const WITH_ADDED_ADDRESSES: &str = include_str!("fixtures/settings-with-added-addresses.json");
@@ -51,7 +56,7 @@ fn folder() -> Folder {
     let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("pf-ps5-stored-data-{}", std::process::id()));
-        crate::services::paths::install(&dir);
+        crate::services::paths::install(crate::core::app_facts(dir.clone(), VideoCaps::PS5));
         dir
     });
     assert_eq!(app_dir(), *dir, "another test installed the app folder first");
@@ -75,13 +80,24 @@ impl Folder {
         std::fs::read_to_string(self.dir.join(name)).unwrap()
     }
 
+    /// The files in the folder, bar the lock files the identity store keeps beside its keys.
     fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(self.dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| !name.ends_with(".lock"))
             .collect();
         names.sort();
         names
+    }
+}
+
+/// The document at `path` and whether the file could be read: the store's reader, which the
+/// shared store keeps private.
+fn read(path: &Path) -> (Option<Persisted>, bool) {
+    match std::fs::read(path) {
+        Ok(bytes) => (serde_json::from_slice(&bytes).ok(), true),
+        Err(_) => (None, false),
     }
 }
 
@@ -181,6 +197,7 @@ fn document() -> Persisted {
         known_hosts: vec![host],
         version: Some("0.2.0".into()),
         profiles: vec![profile],
+        ..Persisted::default()
     }
 }
 

@@ -140,6 +140,7 @@ fn codec_bit(pref: CodecPref) -> u8 {
         CodecPref::PyroWave => quic::CODEC_PYROWAVE,
         CodecPref::H264 => quic::CODEC_H264,
         CodecPref::Hevc => quic::CODEC_HEVC,
+        CodecPref::Av1 => quic::CODEC_AV1,
     }
 }
 
@@ -232,7 +233,10 @@ impl Negotiated {
 /// An ML-DSA-87 identity that can't be read keeps the dial on P-256, except under a confirmed
 /// pin, where the host admits only ML-DSA-87: that fails as `PairAgain`.
 fn dial(params: &ConnectParams, negotiated: &Negotiated) -> Result<NativeClient> {
-    let identity = params.offer_pq.then(crate::services::store::pq_identity).flatten();
+    let identity = params
+        .offer_pq
+        .then(crate::services::store::pq_identity_or_log)
+        .flatten();
     let pq = pf_client_core::trust::pq_trust_of(identity, params.pq).context("connect")?;
     NativeClient::connect(punktfunk_core::client::ConnectParams {
         compositor: params.compositor,

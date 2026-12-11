@@ -1,11 +1,11 @@
-pub mod caps;
+pub use pf_console_app::core::caps;
 pub mod dial;
 pub mod errors;
 pub use pf_console_app::core::input;
 pub mod media;
-pub mod model;
+pub use pf_console_app::core::model;
 pub use pf_console_app::core::perf;
-pub mod settings;
+pub use pf_console_app::core::settings;
 
 /// The packaged version (`0.1.0+git.abc12345`), threaded in by the Taskfile as `PKG_VERSION`;
 /// a bare `cargo build` falls back to the crate version.
@@ -21,4 +21,15 @@ pub fn build_id() -> String {
         option_env!("PF_CORE_REV").unwrap_or("dev"),
         option_env!("PF_MESA_PIN").unwrap_or("dev"),
     )
+}
+
+/// What this client tells the shared program at startup (`services::paths::install`): its data
+/// folder, version and `caps`. A fresh install starts from the shared settings defaults.
+pub fn app_facts(dir: std::path::PathBuf, caps: caps::VideoCaps) -> pf_console_app::services::paths::AppFacts {
+    pf_console_app::services::paths::AppFacts {
+        dir,
+        version: VERSION,
+        caps,
+        defaults: pf_client_core::trust::Settings::default(),
+    }
 }

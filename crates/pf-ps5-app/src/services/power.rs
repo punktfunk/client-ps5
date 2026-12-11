@@ -160,7 +160,7 @@ impl ExitPlan {
             return Ok(());
         };
         tracing::info!("power action: {action_id} on {}", self.addr);
-        let held = store::held_pq(&store::load().known_hosts, self.name);
+        let held = store::load().pq_of(&self.name);
         let (identity, pin) = store::mgmt_certs(&self.identity, Some(self.name), held);
         invoke(&self.addr, self.mgmt_port, identity, pin, action_id, budget)
     }

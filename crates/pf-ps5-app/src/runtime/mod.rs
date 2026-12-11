@@ -13,7 +13,6 @@ pub mod testrun;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::core::model::BITRATE_MAX_KBPS;
 use crate::platform::{Display, Lifecycle, Pads, Platform, SystemEvent};
 use crate::services::power::ExitPlan;
 use crate::services::store;
@@ -69,6 +68,14 @@ enum StreamOutcome {
 /// The startup link probe's burst: the connection test's proven-safe target.
 const ABR_PROBE_KBPS: u32 = 320_000;
 
+/// Automatic bitrate's ceiling (`PUNKTFUNK_ABR_MAX_MBPS`). It binds every codec, so it must sit
+/// above Automatic `PyroWave`'s quality floor (0.5 bit/pixel: 497 664 kbit/s at 4K120); below it,
+/// core clamps every `PyroWave` session to that floor. At 4K120 on a gigabit link the host's
+/// queue starts to delay frames once about 780 Mbit/s are on the wire (video plus its 20 % FEC);
+/// core then cuts to the floor and climbs again. 650 Mbit/s of video, ~750 on the wire, holds
+/// under that. HEVC and H.264 stop well below it, at the decoder's headroom.
+const BITRATE_MAX_KBPS: u32 = 650_000;
+
 /// The two automatic-bitrate knobs punktfunk-core reads from the environment. Set before any
 /// thread exists: `set_var` is not thread-safe.
 fn set_abr_env() {
@@ -91,7 +98,8 @@ pub fn run(platform: Platform) -> ! {
     } = platform;
     // Before any text is read: the menu's, an error's, a notice's.
     let language = pf_l10n::set_languages(&device.languages);
-    crate::services::paths::install(storage.data_dir());
+    let facts = crate::core::app_facts(storage.data_dir().to_path_buf(), video.caps());
+    crate::services::paths::install(facts);
     // Without a log there is nothing to diagnose a failure from; the title still runs.
     let flush = crate::logger::init_subscriber(&crate::services::paths::logs_dir(), log).ok();
     install_panic_hook();
@@ -105,7 +113,7 @@ pub fn run(platform: Platform) -> ! {
         device.ui,
     );
     tracing::info!("language {language} from {:?}", device.languages);
-    crate::core::caps::install(video.caps());
+    tracing::info!("video caps: {:?}", crate::core::caps::video_caps());
     // ureq's agents resolve their provider from the process default and panic without one.
     punktfunk_core::tls::install_default_provider();
     let mut app = App {
@@ -121,7 +129,7 @@ pub fn run(platform: Platform) -> ! {
         Ok(identity) => {
             app.identity = identity;
             // Made here, before any worker reads it. A failure is logged; every dial stays on P-256.
-            let _ = store::pq_identity();
+            let _ = store::pq_identity_or_log();
             app.lifecycle.hide_splash();
             alternate(&mut app)
         }

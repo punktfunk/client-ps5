@@ -28,7 +28,7 @@ pub struct DiscoveredHost {
 }
 
 /// Trims an advertised OS chain to something bounded and predictable: lowercase, at most five
-/// tokens of 32 characters, nothing outside [`paths::is_asset_char`]'s charset. Nothing
+/// tokens of 32 characters of ASCII letters, digits, `.`, `_` and `-`. Nothing
 /// downstream trusts a host's strings, and this one is matched against packaged mark names.
 fn sanitize_os(raw: &str) -> String {
     raw.to_lowercase()
@@ -36,7 +36,7 @@ fn sanitize_os(raw: &str) -> String {
         .filter_map(|token| {
             let token: String = token
                 .chars()
-                .filter(|c| crate::services::paths::is_asset_char(*c))
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
                 .take(32)
                 .collect();
             // A token of dots alone names nothing (and was once a path segment).

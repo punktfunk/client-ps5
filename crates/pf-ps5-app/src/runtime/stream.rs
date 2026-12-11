@@ -27,7 +27,7 @@ use super::rich::RichPads;
 use super::testrun::Scenario;
 use super::{App, StreamOutcome};
 use crate::core::model::GamepadType;
-use crate::core::settings::Ps5Settings;
+use crate::core::settings::ConsoleSettings;
 use crate::platform::{Fit, PadFeedback, PadSample, Pads, SystemEvent};
 use crate::session::{Connected, InputSender};
 

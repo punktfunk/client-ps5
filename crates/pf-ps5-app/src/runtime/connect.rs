@@ -9,7 +9,7 @@ use punktfunk_core::config::{CompositorPref, Mode};
 use punktfunk_core::quic::v2::hello::ScreenWish;
 
 use crate::core::model::{ConnectTarget, GamepadType, Persisted};
-use crate::core::settings::Ps5Settings;
+use crate::core::settings::ConsoleSettings;
 use crate::services::power::ExitPlan;
 use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, shared};
@@ -214,7 +214,7 @@ pub(super) fn start(
 
 /// What `want` dials: the saved record's name and ML-DSA-87 pin, else the name the row carries.
 fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
-    let known = shared::record_for(&state.known_hosts, &want.fp_hex, &want.addr, want.port);
+    let known = shared::resolve(&state.known_hosts, &want.fp_hex, &want.addr, want.port).map(|i| &state.known_hosts[i]);
     let fingerprint = known
         .and_then(crate::core::model::KnownHost::fingerprint)
         .or_else(|| shared::parse_fp(&want.fp_hex))
@@ -224,7 +224,7 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
         port: want.port,
         fingerprint,
         pq: known.and_then(|h| h.pq()),
-        saved: store::named(&state.known_hosts, fingerprint).is_some(),
+        saved: state.named(&fingerprint).is_some(),
         launch: want.launch.clone(),
         profile: want.profile.clone(),
         overrides: want.overrides.clone(),
@@ -236,7 +236,7 @@ fn target_of(state: &Persisted, want: &Launch) -> Result<ConnectTarget> {
 /// host; its certificates are read when it runs, so a pin a later dial kept is used.
 pub(super) fn exit_plan(service: &Service, identity: &(String, String), host: Option<[u8; 32]>) -> Option<ExitPlan> {
     let state = service.store.snapshot();
-    let known = &state.known_hosts[store::named(&state.known_hosts, host?)?];
+    let known = state.named(&host?)?;
     known.exit_action.action_id()?;
     if !service.is_online(known) {
         tracing::debug!("exit action skipped: {} was not reachable", known.addr);

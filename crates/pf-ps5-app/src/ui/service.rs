@@ -281,8 +281,7 @@ impl Service {
     /// Save the ML-DSA-87 pins the speed tests sent back.
     fn keep_pq_pins(&mut self) {
         for (name, pin) in self.pq_kept.try_iter() {
-            self.store
-                .edit(|state| store::set_pq_pin(&mut state.known_hosts, name, Some(pin)));
+            self.store.edit(|state| state.keep_pq_pin(&name, Some(pin)));
         }
     }
 
@@ -336,7 +335,7 @@ impl Service {
     /// The row of the paired host named `name`: where the menu re-enters after its stream.
     pub(crate) fn row_named(&self, name: [u8; 32]) -> Option<HostRow> {
         let state = self.store.snapshot();
-        let known = &state.known_hosts[store::named(&state.known_hosts, name)?];
+        let known = state.named(&name)?;
         known.is_paired().then(|| self.saved_row(known))
     }
 
@@ -437,7 +436,7 @@ impl Service {
                     addr,
                     port,
                     (&id.0, &id.1),
-                    pq_offer(),
+                    store::pq_offer(),
                     &pin,
                     &device_name,
                     budget::HOST_WAIT,
@@ -466,7 +465,7 @@ impl Service {
                         addr,
                         port,
                         (&id.0, &id.1),
-                        pq_offer(),
+                        store::pq_offer(),
                         pin,
                         &device_name,
                         budget::HOST_WAIT,
@@ -691,7 +690,7 @@ impl Service {
     /// The identity and pin a management call to the host named `name` goes out with, from the
     /// pin its record holds ([`store::mgmt_certs`]). No name: P-256, unpinned.
     fn mgmt_certs(&self, name: Option<[u8; 32]>) -> ((String, String), Option<[u8; 32]>) {
-        let held = name.and_then(|name| self.store.with(|s| store::held_pq(&s.known_hosts, name)));
+        let held = name.and_then(|name| self.store.with(|s| s.pq_of(&name)));
         let (identity, pin) = store::mgmt_certs(&self.identity, name, held);
         (identity.clone(), pin)
     }
@@ -878,10 +877,10 @@ impl Service {
                 ..KnownHost::default()
             };
             record.set_fingerprint(paired.host);
+            record.set_pq(paired.pq);
             if let Some(fresh) = store::upsert_paired(&mut state.known_hosts, record) {
                 store::seed_new_host_profiles(fresh, &mut state.profiles);
             }
-            store::set_pq_pin(&mut state.known_hosts, paired.host, paired.pq);
             true
         });
         // It answered a handshake a moment ago, so the pip should not wait for the next sweep.
@@ -1225,10 +1224,7 @@ impl Service {
         use anyhow::Context as _;
         let identity = self.identity.clone();
         let pin = shared::parse_fp(fp_hex);
-        let held = pin.and_then(|name| {
-            self.store
-                .with(|s| store::named(&s.known_hosts, name).map(|i| s.known_hosts[i].pq()))
-        });
+        let held = pin.and_then(|name| self.store.with(|s| s.named(&name).map(|h| h.pq())));
         let kept = self.pq_kept_tx.clone();
         let console = self.handles.console.clone();
         std::thread::Builder::new()
@@ -1237,7 +1233,7 @@ impl Service {
                 // `Measuring` raises the takeover; every poll after it feeds the shell's graph.
                 console.advance_speed(&key, SpeedPhase::Measuring);
                 let pq = held.map_or(Ok(None), |held| {
-                    pf_client_core::trust::pq_trust_of(store::pq_identity(), held)
+                    pf_client_core::trust::pq_trust_of(store::pq_identity_or_log(), held)
                 });
                 let client = pq
                     .context("speed test connect")
@@ -1283,12 +1279,6 @@ impl Service {
             })
             .ok();
     }
-}
-
-/// This device's ML-DSA-87 identity as a pairing offers it, or `None` when it can't be read:
-/// the pairing stays on P-256.
-fn pq_offer() -> Option<(&'static str, &'static str)> {
-    store::pq_identity().map(|pq| (pq.0.as_str(), pq.1.as_str()))
 }
 
 /// Whether a saved record and a live advert are the same host. Two known pins settle it,

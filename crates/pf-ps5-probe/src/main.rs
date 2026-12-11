@@ -5,7 +5,10 @@ fn main() -> anyhow::Result<()> {
         .nth(1)
         .map_or_else(|| std::env::temp_dir().join("pf-ps5-probe"), std::path::PathBuf::from);
     std::fs::create_dir_all(&dir)?;
-    pf_ps5_app::services::paths::install(&dir);
+    pf_ps5_app::services::paths::install(pf_ps5_app::core::app_facts(
+        dir.clone(),
+        pf_ps5_app::core::caps::VideoCaps::PS5,
+    ));
     punktfunk_core::tls::install_default_provider();
     let ctx = pf_ps5_probe::Ctx {
         config: pf_ps5_probe::config(&dir),

@@ -15,7 +15,7 @@ use super::pads::MenuPads;
 use super::{testrun, App, UiOutcome, SUSPENDED};
 use crate::core::model::GamepadType;
 use crate::core::perf::{ArtSnapshot, Perf};
-use crate::core::settings::Ps5Settings;
+use crate::core::settings::ConsoleSettings;
 use crate::platform::{PadKind, PadSample};
 use crate::services::store::console::ConsoleStore;
 use crate::services::store::{self, StateWriter};
@@ -211,7 +211,7 @@ pub(super) fn run(
             let connected = ended.unwrap_or_else(|_| Err(anyhow::anyhow!("the connect thread panicked")));
             // Kept before anything else reads the record: the host may already hold this pin.
             if let Some(pin) = pq_pin {
-                store.edit(|s| store::set_pq_pin(&mut s.known_hosts, target.fingerprint, Some(pin)));
+                store.edit(|s| s.keep_pq_pin(&target.fingerprint, Some(pin)));
                 target.pq = Some(pin);
             }
             if connected.is_ok() {

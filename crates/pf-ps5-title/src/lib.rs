@@ -27,7 +27,10 @@ pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
     #[cfg(feature = "probe")]
     {
         let (dir, klog) = pf_ps5_platform::probe_parts();
-        pf_ps5_app::services::paths::install(&dir);
+        pf_ps5_app::services::paths::install(pf_ps5_app::core::app_facts(
+            dir.clone(),
+            pf_ps5_app::core::caps::VideoCaps::PS5,
+        ));
         pf_ps5_app::install_tls_provider();
         // probe.json in, probe.log out, where FTP reaches them.
         let exchange = pf_ps5_app::runtime::testrun::exchange_dir();

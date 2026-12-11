@@ -1116,7 +1116,10 @@ mod tests {
     fn local_checks_pass_here() {
         let dir = std::env::temp_dir().join(format!("pf-probe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        pf_ps5_app::services::paths::install(&dir);
+        pf_ps5_app::services::paths::install(pf_ps5_app::core::app_facts(
+            dir.clone(),
+            pf_ps5_app::core::caps::VideoCaps::PS5,
+        ));
         let ctx = Ctx {
             dir: dir.clone(),
             config: Config::default(),
