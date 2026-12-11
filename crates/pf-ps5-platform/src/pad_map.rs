@@ -2,7 +2,7 @@
 //! with +y up, triggers 0..=255, touchpad contacts and motion in the wire's units. Pure, so it
 //! tests anywhere.
 
-use pf_ps5_app::platform::{PadKind, PadMotion, PadSample, PadTouch};
+use pf_console_app::platform::{PadKind, PadMotion, PadSample, PadTouch};
 use pf_ps5_sys::pad::*;
 use punktfunk_core::input::gamepad as wire;
 
@@ -122,6 +122,13 @@ mod tests {
         let s = sample(0, &d).unwrap();
         assert!(s.ly > 32_000, "{}", s.ly);
         assert_eq!(s.rx, 32767);
+    }
+
+    /// `PadKind` defaults to `Other`; a console pad names itself, which the pad type the host
+    /// sees and the haptics lane follow.
+    #[test]
+    fn a_console_pad_is_a_dualsense() {
+        assert_eq!(sample(0, &data(0)).unwrap().kind, PadKind::DualSense);
     }
 
     #[test]

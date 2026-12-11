@@ -1,6 +1,6 @@
 //! The title's life: the splash, system events, and the one way out.
 
-use pf_ps5_app::platform::{Lifecycle, SystemEvent};
+use pf_console_app::platform::{Lifecycle, SystemEvent};
 use pf_ps5_sys::kernel::sceKernelUsleep;
 use pf_ps5_sys::system::*;
 

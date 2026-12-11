@@ -17,6 +17,7 @@ probe = ["dep:pf-ps5-probe"]
 
 [dependencies]
 pf-ps5-app = { path = "../pf-ps5-app" }
+pf-console-app.workspace = true
 pf-ps5-sys = { path = "../pf-ps5-sys" }
 pf-ps5-probe = { path = "../pf-ps5-probe", optional = true }
 libc = "0.2"

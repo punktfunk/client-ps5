@@ -1,56 +1,10 @@
-//! The seams' contract, run against the fakes: what every platform implementation must do,
-//! and the whole title driven end to end on them.
+//! The whole title driven end to end on the fakes, with the PS5's own [`Title`]. The seams' own
+//! contract is `pf-console-app`'s `tests/seams.rs`.
 
 use std::sync::Arc;
 
-use pf_ps5_app::platform::fake::{FakeAudio, FakeDisplay, FakeLifecycle, FakePads, FakeStorage, FakeVideo};
-use pf_ps5_app::platform::{AudioOut, Display, Pads, Platform, Refresh, Storage};
-
-/// A display presents what the UI drew and reads it back at its own size.
-#[test]
-fn a_display_reads_back_what_was_drawn() {
-    let mut display = FakeDisplay::new(64, 36);
-    display
-        .frame(&mut |canvas| {
-            canvas.clear(skia_safe::Color::from_rgb(255, 0, 0));
-        })
-        .unwrap();
-    let frame = display.read_back().unwrap().expect("a read-back");
-    assert_eq!((frame.width, frame.height), (64, 36));
-    assert_eq!(frame.pixels.len(), 64 * 36 * 4);
-    assert_eq!(frame.pixels[..4], [255u8, 0, 0, 255]);
-}
-
-/// A port takes exactly one grain per write.
-#[test]
-fn an_audio_port_takes_whole_grains() {
-    let audio = FakeAudio::default();
-    let mut port = audio.open(2, 48_000).unwrap();
-    let grain = vec![0.0; port.grain_frames() * 2];
-    port.write(&grain).unwrap();
-    assert!(port.write(&grain[..10]).is_err());
-}
-
-/// A pad held down stays reported while nothing changes.
-#[test]
-fn a_held_pad_stays_held() {
-    let mut pads = FakePads::default();
-    let held = pf_ps5_app::platform::PadSample {
-        buttons: 1,
-        ..Default::default()
-    };
-    pads.script.lock().unwrap().push_back(vec![held]);
-    let mut out = Vec::new();
-    pads.poll(&mut out);
-    pads.poll(&mut out);
-    assert_eq!(out, vec![held, held]);
-}
-
-#[test]
-fn refresh_converts_to_hz_and_period() {
-    assert_eq!(Refresh(119_880).hz(), 120);
-    assert_eq!(Refresh(59_940).period_ns(), 16_683_350);
-}
+use pf_console_app::platform::fake::{FakeAudio, FakeDisplay, FakeLifecycle, FakePads, FakeStorage, FakeVideo};
+use pf_console_app::platform::{Platform, Storage};
 
 /// The title on fakes: a menu test run draws the console, captures it, writes the verdict and
 /// leaves through the one exit.
@@ -60,7 +14,7 @@ fn a_menu_test_run_leaves_a_bundle_and_exits() {
     std::fs::write(storage.data_dir().join("test-run.json"), r#"{"scenario":"menu"}"#).unwrap();
     let dir = storage.data_dir().to_path_buf();
     let title = std::thread::spawn(move || {
-        pf_ps5_app::run(Platform {
+        pf_console_app::run(Platform {
             display: Box::new(FakeDisplay::new(640, 360)),
             video: Arc::new(FakeVideo::default()),
             audio: Arc::new(FakeAudio::default()),
@@ -68,10 +22,11 @@ fn a_menu_test_run_leaves_a_bundle_and_exits() {
             storage: Arc::new(storage),
             lifecycle: Box::new(FakeLifecycle::default()),
             log: None,
-            device: pf_ps5_app::platform::DeviceInfo {
+            device: pf_console_app::platform::DeviceInfo {
                 platform: "fake",
                 ..Default::default()
             },
+            title: pf_ps5_app::title(),
         })
     });
     let exit = title.join().expect_err("the title only leaves through Lifecycle::exit");

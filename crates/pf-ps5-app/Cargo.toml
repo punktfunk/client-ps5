@@ -1,6 +1,6 @@
 [package]
 name = "pf-ps5-app"
-description = "The PS5 client's application: session, console UI hosting, services and the run loop, over platform seams."
+description = "What only the PS5 title has: its version, pins and notices, and the Title the shared run loop reads."
 version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,24 +9,13 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-anyhow.workspace = true
-tracing.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tracing-subscriber = { version = "0.3", default-features = false, features = ["smallvec", "fmt", "tracing-log", "std"] }
-tracing-appender = "0.2"
 punktfunk-core.workspace = true
 pf-client-core.workspace = true
 pf-console-ui.workspace = true
-pf-l10n.workspace = true
-skia-safe.workspace = true
-# Library and art fetch over pinned TLS. No ureq backend feature: the provider is named in code.
-ureq = { version = "3.5", features = ["rustls-no-provider", "rustls-webpki-roots"], default-features = false }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-opus = "0.4"
-# Inflates the embedded notices.
-miniz_oxide = "0.8"
+pf-console-app.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [build-dependencies]
 serde_json = "1"

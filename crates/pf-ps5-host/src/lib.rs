@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use pf_ps5_app::core::caps::VideoCaps;
-use pf_ps5_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
-use pf_ps5_app::platform::fake::{FakeLifecycle, FakePads};
-use pf_ps5_app::platform::{
-    AudioOut, AudioPort, DeviceInfo, Display, Lifecycle, Platform, Storage, StreamSpec, SystemEvent, VideoDecoders,
+use pf_console_app::core::caps::VideoCaps;
+use pf_console_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
+use pf_console_app::platform::fake::{FakeLifecycle, FakePads};
+use pf_console_app::platform::{
+    AudioOut, AudioPort, DeviceInfo, Display, Lifecycle, PadKind, Platform, Storage, StreamSpec, SystemEvent,
+    VideoDecoders,
 };
+use punktfunk_core::reanchor::DecoderClass;
 
 /// How the host platform is asked to run.
 pub struct Options {
@@ -84,6 +86,10 @@ impl VideoSink for CountingSink {
             partial_au: false,
             flush: false,
             intra_only: false,
+            holds_pts: false,
+            plane_paced: false,
+            decoder_class: DecoderClass::Strict,
+            wave_heals: false,
         }
     }
 
@@ -132,6 +138,15 @@ impl VideoDecoders for HostVideo {
             fed: self.fed.clone(),
             started: std::time::Instant::now(),
         }))
+    }
+
+    fn lane_name(&self, codec: u8) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if codec == punktfunk_core::quic::CODEC_PYROWAVE && self.pyro.is_some() {
+            return "PyroWave (GPU)";
+        }
+        let _ = codec;
+        "counting (no decoder on this box)"
     }
 }
 
@@ -221,10 +236,11 @@ fn pads(script: Option<&Path>) -> Result<FakePads> {
     Ok(pads)
 }
 
-fn sample_from_json(v: &serde_json::Value) -> pf_ps5_app::platform::PadSample {
+fn sample_from_json(v: &serde_json::Value) -> pf_console_app::platform::PadSample {
     let n = |k: &str| v.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0);
-    pf_ps5_app::platform::PadSample {
+    pf_console_app::platform::PadSample {
         slot: n("slot") as u8,
+        kind: PadKind::DualSense,
         buttons: n("buttons") as u32,
         lx: n("lx") as i16,
         ly: n("ly") as i16,
@@ -272,7 +288,10 @@ fn display(opts: &Options) -> Result<(Box<dyn Display>, HostVideo, String, Strin
         }
     }
     Ok((
-        Box::new(pf_ps5_app::platform::fake::FakeDisplay::new(opts.width, opts.height)),
+        Box::new(pf_console_app::platform::fake::FakeDisplay::new(
+            opts.width,
+            opts.height,
+        )),
         HostVideo {
             #[cfg(target_os = "linux")]
             pyro: None,
@@ -303,9 +322,11 @@ pub fn platform(opts: &Options) -> Result<Platform> {
             firmware: String::new(),
             gpu,
             ui,
+            applet_mode: false,
             languages: Vec::new(),
             fonts: Vec::new(),
         },
+        title: pf_ps5_app::title(),
     })
 }
 
@@ -328,7 +349,12 @@ mod tests {
         std::fs::write(&path, r#"[[{"slot":0,"buttons":4096}],[]]"#).unwrap();
         let mut p = pads(Some(&path)).unwrap();
         let mut out = Vec::new();
-        pf_ps5_app::platform::Pads::poll(&mut p, &mut out);
+        pf_console_app::platform::Pads::poll(&mut p, &mut out);
         assert_eq!(out[0].buttons, 4096);
+        assert_eq!(
+            out[0].kind,
+            PadKind::DualSense,
+            "a dev box's scripted pad is a DualSense too"
+        );
     }
 }

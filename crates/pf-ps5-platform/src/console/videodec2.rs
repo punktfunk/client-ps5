@@ -13,12 +13,13 @@ use std::time::Instant;
 use anyhow::{anyhow, bail, Context, Result};
 use ash::vk;
 use pf_client_video::video_color::ColorDesc;
-use pf_ps5_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
-use pf_ps5_app::platform::StreamSpec;
+use pf_console_app::core::media::{FeedFlags, MediaClock, VideoSink, VideoSinkCaps};
+use pf_console_app::platform::{StreamSpec, VideoE2e};
 use pf_ps5_sys::kernel::*;
 use pf_ps5_sys::videodec2::*;
 use pf_ps5_vk::{GpuDevice, Picture, Planes, VideoSlot};
 use punktfunk_core::quic;
+use punktfunk_core::reanchor::DecoderClass;
 
 /// Frame slots the decoder writes into; a slot is free again once its copy has finished.
 const FRAME_SLOTS: usize = 4;
@@ -303,6 +304,7 @@ impl Vd2Lane {
             decoder: Mutex::new(decoder),
             slot: self.slot.clone(),
             hud: spec.hud.clone(),
+            video_e2e: spec.video_e2e.clone(),
             started: Instant::now(),
         }))
     }
@@ -887,6 +889,7 @@ struct Vd2Sink {
     decoder: Mutex<Decoder>,
     slot: Arc<VideoSlot>,
     hud: Arc<punktfunk_core::hud::Stats>,
+    video_e2e: VideoE2e,
     started: Instant,
 }
 
@@ -901,6 +904,10 @@ impl VideoSink for Vd2Sink {
             partial_au: false,
             flush: false,
             intra_only: false,
+            holds_pts: false,
+            plane_paced: false,
+            decoder_class: DecoderClass::Strict,
+            wave_heals: false,
         }
     }
 
@@ -926,6 +933,7 @@ impl VideoSink for Vd2Sink {
             decoded_ns: u64::try_from(punktfunk_core::client::now_realtime_ns()).unwrap_or(0),
             turn: None,
             hud: Some(self.hud.clone()),
+            video_e2e: self.video_e2e.clone(),
             hold: Box::new(planes),
         });
         Ok(())

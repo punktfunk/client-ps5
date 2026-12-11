@@ -2,7 +2,7 @@
 //!
 //! std's runtime start-up does not run for a static library, so what it would have done is
 //! done here: SIGPIPE ignored (a write to a closed socket must not end the title). The title
-//! never returns: `pf_ps5_app::run` and every failure path end in `sceSystemServiceLoadExec`.
+//! never returns: `pf_console_app::run` and every failure path end in `sceSystemServiceLoadExec`.
 #![cfg(target_vendor = "sie")]
 
 use core::ffi::{c_char, c_int};
@@ -27,10 +27,14 @@ pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
     #[cfg(feature = "probe")]
     {
         let (dir, klog) = pf_ps5_platform::probe_parts();
-        pf_ps5_app::services::paths::install(&dir);
-        pf_ps5_app::install_tls_provider();
+        pf_console_app::services::paths::install(pf_ps5_app::app_facts(
+            dir.clone(),
+            pf_console_app::core::caps::VideoCaps::PS5,
+        ));
+        pf_console_app::install_tls_provider();
         // probe.json in, probe.log out, where FTP reaches them.
-        let exchange = pf_ps5_app::runtime::testrun::exchange_dir();
+        let exchange =
+            pf_console_app::runtime::testrun::exchange_dir(Some(std::path::Path::new(pf_ps5_app::INSTALL_DIR)));
         let ctx = pf_ps5_probe::Ctx {
             config: pf_ps5_probe::config(&exchange),
             dir,
@@ -43,7 +47,7 @@ pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
     }
     #[cfg(not(feature = "probe"))]
     match pf_ps5_platform::platform() {
-        Ok(platform) => pf_ps5_app::run(platform),
+        Ok(platform) => pf_console_app::run(platform),
         Err(e) => leave(&format!("platform bring-up: {e:#}")),
     }
 }

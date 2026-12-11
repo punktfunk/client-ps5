@@ -109,7 +109,7 @@ const CHECKS: &[(&str, Check)] = &[
 pub fn run(ctx: &Ctx, out: &mut Out) -> u32 {
     out.line(&format!(
         "probe start {} host={:?}",
-        pf_ps5_app::core::build_id(),
+        pf_ps5_app::build_id(),
         ctx.config.host
     ));
     for (i, (name, check)) in CHECKS.iter().enumerate() {
@@ -954,7 +954,7 @@ fn tcp_mgmt(ctx: &Ctx) -> Result<Outcome> {
     let mgmt = ctx
         .config
         .mgmt_port
-        .unwrap_or(pf_ps5_app::services::library::DEFAULT_MGMT_PORT);
+        .unwrap_or(pf_console_app::services::library::DEFAULT_MGMT_PORT);
     let addr: SocketAddr = format!("{h}:{mgmt}").parse()?;
     let t = Instant::now();
     std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
@@ -978,7 +978,7 @@ fn mdns(ctx: &Ctx) -> Result<Outcome> {
         Ok(_) => "bind 5353 ok".to_string(),
         Err(e) => format!("bind 5353 errno {}", e.raw_os_error().unwrap_or(0)),
     };
-    let Some(mut d) = pf_ps5_app::services::discovery::Discovery::start() else {
+    let Some(mut d) = pf_console_app::services::discovery::Discovery::start() else {
         bail!("{port}; no mDNS query went out");
     };
     let deadline = Instant::now() + Duration::from_secs(4);
@@ -1058,12 +1058,12 @@ fn session(ctx: &Ctx) -> Result<Outcome> {
             Err(e) => bail!("after {frames} frames: {e}"),
         }
         if frames == 60 {
-            let _ = client.send_input(&pf_ps5_app::runtime::pads::bit_event(
+            let _ = client.send_input(&pf_console_app::runtime::pads::bit_event(
                 punktfunk_core::input::gamepad::BTN_A,
                 true,
                 0,
             ));
-            let _ = client.send_input(&pf_ps5_app::runtime::pads::bit_event(
+            let _ = client.send_input(&pf_console_app::runtime::pads::bit_event(
                 punktfunk_core::input::gamepad::BTN_A,
                 false,
                 0,
@@ -1116,7 +1116,10 @@ mod tests {
     fn local_checks_pass_here() {
         let dir = std::env::temp_dir().join(format!("pf-probe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        pf_ps5_app::services::paths::install(&dir);
+        pf_console_app::services::paths::install(pf_ps5_app::app_facts(
+            dir.clone(),
+            pf_console_app::core::caps::VideoCaps::PS5,
+        ));
         let ctx = Ctx {
             dir: dir.clone(),
             config: Config::default(),

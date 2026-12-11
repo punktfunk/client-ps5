@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk;
 use pf_client_video::video_color::ColorDesc;
+use pf_console_app::platform::VideoE2e;
 
 /// Plane views in the layout the lane leaves them (`layout`).
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +44,9 @@ pub struct Picture {
     pub turn: Option<u64>,
     /// The session's overlay figures, where the display stage is noted.
     pub hud: Option<Arc<punktfunk_core::hud::Stats>>,
+    /// Where the presenter leaves this picture's capture-to-glass time for the audio's A/V
+    /// measure.
+    pub video_e2e: VideoE2e,
     /// Keeps the planes' images and memory alive.
     pub hold: Box<dyn std::any::Any + Send + Sync>,
 }
@@ -124,6 +128,7 @@ mod tests {
             decoded_ns: 0,
             turn: None,
             hud: None,
+            video_e2e: VideoE2e::default(),
             hold: Box::new(()),
         }
     }

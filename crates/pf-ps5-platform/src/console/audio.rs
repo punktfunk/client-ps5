@@ -3,7 +3,7 @@
 //! one (`audio_map`).
 
 use anyhow::{bail, Result};
-use pf_ps5_app::platform::{AudioOut, AudioPort};
+use pf_console_app::platform::{AudioOut, AudioPort};
 use pf_ps5_sys::audio::*;
 use pf_ps5_sys::user::*;
 

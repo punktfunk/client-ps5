@@ -8,7 +8,7 @@ on Vulkan (RADV linked statically), the shared console UI, PyroWave and Videodec
 
 | Crate | What | `unsafe` |
 | --- | --- | --- |
-| `pf-ps5-app` | session, console hosting, services, run loop, **seams** (`platform/`) + fakes | forbidden |
+| `pf-ps5-app` | the PS5's version, pins, notices and `Title`; the run loop, seams, media assembly and fakes are `pf-console-app`'s | forbidden |
 | `pf-ps5-vk` | device, presenter, UI layer, PyroWave lane (Linux + console only) | with `// SAFETY:` |
 | `pf-ps5-sys` | hand-written console FFI, layout tests, libc shims | with `// SAFETY:` |
 | `pf-ps5-platform` | the console's seam implementations (pure maps build anywhere) | via sys/vk |
@@ -17,7 +17,7 @@ on Vulkan (RADV linked statically), the shared console UI, PyroWave and Videodec
 | `pf-ps5-title` | the console's `main`, a static library | via sys |
 | `pf-ps5` (root) | the dev box's binary: `pf-ps5-host` into the app | none |
 
-The app never names a console API or a Vulkan handle; the binary hands it a `Platform`.
+The run loop never names a console API or a Vulkan handle; the binary hands it a `Platform`.
 
 ## Commands
 
