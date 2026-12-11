@@ -10,6 +10,7 @@ use anyhow::{bail, Result};
 use punktfunk_core::audio::{layout_for, AudioGapTracker, AudioLayout, DroughtConceal};
 
 use crate::core::media::{AudioSink, Samples};
+use crate::session::pump::AudioFeed;
 
 /// 48 kHz, 5 ms frames — punktfunk's fixed audio framing.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -72,14 +73,27 @@ impl AudioStage {
         })
     }
 
-    pub fn sink_name(&self) -> &'static str {
+    /// Milliseconds concealed for a quiet wire this session. Low underruns bought with a
+    /// climbing figure here are a link in trouble.
+    pub fn concealed_ms(&self) -> u64 {
+        self.drought.total_ms()
+    }
+
+    /// Peak sample of the last decoded frame: tells "the host sends silence" from "no sound".
+    pub fn peak(&self) -> f32 {
+        self.pcm[..self.last].iter().fold(0f32, |m, &s| m.max(s.abs()))
+    }
+}
+
+impl AudioFeed for AudioStage {
+    fn sink_name(&self) -> &'static str {
         self.sink.name()
     }
 
     /// One packet, concealment included, into the sink. Concealment fills the hole BEFORE the
     /// packet, so it is stamped that many milliseconds earlier than the packet. Frames
     /// [`Self::quiet`] already played are not concealed twice.
-    pub fn play(&mut self, seq: u32, pts_ns: u64, payload: &[u8]) -> Result<()> {
+    fn play(&mut self, seq: u32, pts_ns: u64, payload: &[u8]) -> Result<()> {
         self.last_packet = Instant::now();
         let Self {
             decoder,
@@ -128,14 +142,14 @@ impl AudioStage {
     }
 
     /// Plays silence in place of the stream until told otherwise. The decoder keeps its state.
-    pub fn set_muted(&mut self, muted: bool) {
+    fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
     }
 
     /// Nothing arrived for a packet's length: one concealed frame if the ring is draining with
     /// the wire, bounded so a dead stream goes silent. Called once a packet, so it keeps pace
     /// with playout. A sink that reports no depth is never concealed for.
-    pub fn quiet(&mut self) -> Result<()> {
+    fn quiet(&mut self) -> Result<()> {
         let depth_ms = self
             .sink
             .depth_ms()
@@ -155,25 +169,18 @@ impl AudioStage {
         self.sink.feed(Samples::F32(&self.pcm[..self.last]), 0)
     }
 
-    /// Milliseconds concealed for a quiet wire this session. Low underruns bought with a
-    /// climbing figure here are a link in trouble.
-    pub fn concealed_ms(&self) -> u64 {
-        self.drought.total_ms()
-    }
-
-    /// The sink's queue depth in ms, where it knows one.
-    pub fn depth_ms(&self) -> Option<i64> {
-        self.sink.depth_ms()
-    }
-
-    /// Output-grain underruns, when the sink can report them.
-    pub fn underruns(&self) -> Option<u64> {
-        self.sink.underruns()
-    }
-
-    /// Peak sample of the last decoded frame: tells "the host sends silence" from "no sound".
-    pub fn peak(&self) -> f32 {
-        self.pcm[..self.last].iter().fold(0f32, |m, &s| m.max(s.abs()))
+    fn status(&mut self) -> String {
+        format!(
+            "depth={}, underruns={}, concealed={}ms, peak={:.4}",
+            self.sink
+                .depth_ms()
+                .map_or_else(|| "n/a".to_string(), |ms| format!("{ms}ms")),
+            self.sink
+                .underruns()
+                .map_or_else(|| "n/a".to_string(), |count| count.to_string()),
+            self.concealed_ms(),
+            self.peak(),
+        )
     }
 }
 

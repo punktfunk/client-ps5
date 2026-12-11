@@ -16,7 +16,7 @@ use crate::services::join::{join_with_timeout, SHUTDOWN_JOIN_TIMEOUT};
 use crate::session::audio::AudioStage;
 use crate::session::audio_out::AudioOutSink;
 use crate::session::connect::ConnectParams;
-use crate::session::pump::{spawn_audio_feed, video_pump};
+use crate::session::pump::{spawn_audio_feed, Reformat, VideoPump};
 use crate::session::stage::{SinkConfig, VideoStage};
 use crate::session::StreamStats;
 
@@ -98,7 +98,8 @@ const CODEC_ASK_WAIT: Duration = Duration::from_secs(3);
 /// Longest one `next_frame` call parks while a codec ask waits.
 const ASK_POLL: Duration = Duration::from_millis(100);
 
-/// Opens the session's decoders: at the start, and on every format the host moves the stream to.
+/// Opens the session's decoders: at the start, and on every size or format the host moves the
+/// stream to.
 pub(super) struct Opener {
     decoders: Arc<dyn VideoDecoders>,
     /// `CODEC_*` bits no decoder here opened, so an ask never sends the host back to one.
@@ -181,7 +182,7 @@ fn spawn_video_thread(
     client: &Arc<NativeClient>,
     sink: Box<dyn VideoSink>,
     first: Option<Frame>,
-    opener: Opener,
+    mut opener: Opener,
     stop: &Arc<AtomicBool>,
     stats: &Arc<StreamStats>,
     present_priority: pf_client_core::trust::PresentPriority,
@@ -194,11 +195,15 @@ fn spawn_video_thread(
     // VideoOut takes no mastering metadata, so the host's has nowhere to go.
     let is_hdr = false;
     let (client, stop, stats) = (client.clone(), stop.clone(), stats.clone());
+    let reopen = Reformat::Reopen(Box::new(move |client: &NativeClient, stop: &AtomicBool| {
+        opener.open(client, stop)
+    }));
     std::thread::Builder::new()
         .name("pf-video-pump".into())
         .spawn(move || {
             let stage = VideoStage::new(sink, stats.clone(), &cfg);
-            video_pump(client, stage, first, opener, stop, stats, is_hdr);
+            // Audio plays through the console's port: no decoder here has an audio plane.
+            VideoPump::new(client, stage, reopen, stats, is_hdr, false).run(first, &stop);
         })
         .context("spawn video thread")
 }

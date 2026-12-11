@@ -139,7 +139,7 @@ pub(super) fn spawn(
                     // not offered on a console whose every pad has coils. The pad's speaker
                     // has no port here.
                     pad_audio_caps: u8::from(media.audio.haptics()),
-                    present_priority: settings.present_priority(),
+                    present_priority: pf_console_app::session::timeline::queued_present_priority(&settings),
                     screen_wish: ScreenWish::parse(&settings.host_screen),
                 },
                 &media,
