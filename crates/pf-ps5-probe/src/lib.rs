@@ -1079,7 +1079,7 @@ fn session(ctx: &Ctx) -> Result<Outcome> {
         "{how}: {frames} frames, {:.1} fps, {:.1} Mbit/s, codec 0x{:02x}, input sent",
         f64::from(frames) / secs,
         bytes as f64 * 8.0 / secs / 1e6,
-        client.codec
+        client.codec.bit()
     ))
 }
 
