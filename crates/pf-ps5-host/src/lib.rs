@@ -16,6 +16,7 @@ use pf_console_app::platform::{
     AudioOut, AudioPort, DeviceInfo, Display, Lifecycle, PadKind, Platform, Storage, StreamSpec, SystemEvent,
     VideoDecoders,
 };
+use punktfunk_core::quic::Codec;
 use punktfunk_core::reanchor::DecoderClass;
 
 /// How the host platform is asked to run.
@@ -128,7 +129,7 @@ impl VideoDecoders for HostVideo {
 
     fn open(&self, spec: &StreamSpec) -> Result<Box<dyn VideoSink>> {
         #[cfg(target_os = "linux")]
-        if spec.codec == punktfunk_core::quic::CODEC_PYROWAVE {
+        if spec.codec == Codec::PyroWave {
             if let Some(pyro) = &self.pyro {
                 return pyro.open(spec);
             }
@@ -140,9 +141,9 @@ impl VideoDecoders for HostVideo {
         }))
     }
 
-    fn lane_name(&self, codec: u8) -> &'static str {
+    fn lane_name(&self, codec: Codec) -> &'static str {
         #[cfg(target_os = "linux")]
-        if codec == punktfunk_core::quic::CODEC_PYROWAVE && self.pyro.is_some() {
+        if codec == Codec::PyroWave && self.pyro.is_some() {
             return "PyroWave (GPU)";
         }
         let _ = codec;

@@ -18,7 +18,7 @@ use pf_console_app::platform::{StreamSpec, VideoE2e};
 use pf_ps5_sys::kernel::*;
 use pf_ps5_sys::videodec2::*;
 use pf_ps5_vk::{GpuDevice, Picture, Planes, VideoSlot};
-use punktfunk_core::quic;
+use punktfunk_core::quic::Codec;
 use punktfunk_core::reanchor::DecoderClass;
 
 /// Frame slots the decoder writes into; a slot is free again once its copy has finished.
@@ -311,11 +311,11 @@ impl Vd2Lane {
 }
 
 /// Profile and level for a mode, from the table console titles decode with.
-fn config_for(codec: u8, ten_bit: bool, width: u32, height: u32, hz: u32) -> Result<(u32, u32, u32)> {
+fn config_for(codec: Codec, ten_bit: bool, width: u32, height: u32, hz: u32) -> Result<(u32, u32, u32)> {
     let fast = hz > 60;
     let big = width * height;
     match codec {
-        quic::CODEC_H264 => {
+        Codec::H264 => {
             let level = if big > 2560 * 1440 {
                 if fast {
                     60
@@ -329,7 +329,7 @@ fn config_for(codec: u8, ten_bit: bool, width: u32, height: u32, hz: u32) -> Res
             };
             Ok((CODEC_AVC, AVC_HIGH, level))
         }
-        quic::CODEC_HEVC => {
+        Codec::H265 => {
             let level = match (big > 2560 * 1440, big > 1920 * 1088, fast) {
                 (true, _, true) => 156,
                 (true, _, false) | (false, true, true) => 153,
@@ -338,7 +338,7 @@ fn config_for(codec: u8, ten_bit: bool, width: u32, height: u32, hz: u32) -> Res
             };
             Ok((CODEC_HEVC, if ten_bit { HEVC_MAIN10 } else { HEVC_MAIN }, level))
         }
-        other => bail!("Videodec2 decodes H.264 and HEVC, not codec 0x{other:02x}"),
+        other => bail!("Videodec2 decodes H.264 and HEVC, not codec 0x{:02x}", other.bit()),
     }
 }
 
