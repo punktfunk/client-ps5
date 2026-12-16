@@ -85,18 +85,17 @@ impl VideoDecoders for Ps5Video {
     }
 
     fn open(&self, spec: &StreamSpec) -> Result<Box<dyn VideoSink>> {
-        if spec.codec == Codec::PyroWave {
-            self.pyro.open(spec)
-        } else {
-            self.vd2.open(spec)
+        match spec.codec {
+            Codec::PyroWave => self.pyro.open(spec),
+            // Videodec2 has no AV1: it refuses the stream with its own error.
+            Codec::H264 | Codec::H265 | Codec::Av1 => self.vd2.open(spec),
         }
     }
 
     fn lane_name(&self, codec: Codec) -> &'static str {
-        if codec == Codec::PyroWave {
-            "PyroWave (GPU)"
-        } else {
-            "Videodec2"
+        match codec {
+            Codec::PyroWave => "PyroWave (GPU)",
+            Codec::H264 | Codec::H265 | Codec::Av1 => "Videodec2",
         }
     }
 
@@ -107,7 +106,10 @@ impl VideoDecoders for Ps5Video {
     }
 
     fn max_pixel_rate(&self, codec: Codec) -> Option<u64> {
-        (codec == Codec::H264).then_some(H264_MAX_PIXELS_PER_SECOND)
+        match codec {
+            Codec::H264 => Some(H264_MAX_PIXELS_PER_SECOND),
+            Codec::H265 | Codec::Av1 | Codec::PyroWave => None,
+        }
     }
 }
 

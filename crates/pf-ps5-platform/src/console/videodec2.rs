@@ -338,7 +338,7 @@ fn config_for(codec: Codec, ten_bit: bool, width: u32, height: u32, hz: u32) -> 
             };
             Ok((CODEC_HEVC, if ten_bit { HEVC_MAIN10 } else { HEVC_MAIN }, level))
         }
-        other => bail!("Videodec2 decodes H.264 and HEVC, not codec 0x{:02x}", other.bit()),
+        Codec::Av1 | Codec::PyroWave => bail!("Videodec2 decodes H.264 and HEVC, not codec 0x{:02x}", codec.bit()),
     }
 }
 
