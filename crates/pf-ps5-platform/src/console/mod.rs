@@ -14,7 +14,7 @@ use pf_console_app::core::caps::VideoCaps;
 use pf_console_app::core::media::VideoSink;
 use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
-use punktfunk_core::quic;
+use punktfunk_core::quic::Codec;
 
 /// Title-local writable storage; present when `param.json` sets `downloadDataSize`.
 const DOWNLOAD0: &str = "/download0";
@@ -85,18 +85,17 @@ impl VideoDecoders for Ps5Video {
     }
 
     fn open(&self, spec: &StreamSpec) -> Result<Box<dyn VideoSink>> {
-        if spec.codec == quic::CODEC_PYROWAVE {
-            self.pyro.open(spec)
-        } else {
-            self.vd2.open(spec)
+        match spec.codec {
+            Codec::PyroWave => self.pyro.open(spec),
+            // Videodec2 has no AV1: it refuses the stream with its own error.
+            Codec::H264 | Codec::H265 | Codec::Av1 => self.vd2.open(spec),
         }
     }
 
-    fn lane_name(&self, codec: u8) -> &'static str {
-        if codec == quic::CODEC_PYROWAVE {
-            "PyroWave (GPU)"
-        } else {
-            "Videodec2"
+    fn lane_name(&self, codec: Codec) -> &'static str {
+        match codec {
+            Codec::PyroWave => "PyroWave (GPU)",
+            Codec::H264 | Codec::H265 | Codec::Av1 => "Videodec2",
         }
     }
 
@@ -106,8 +105,11 @@ impl VideoDecoders for Ps5Video {
         8
     }
 
-    fn max_pixel_rate(&self, codec: u8) -> Option<u64> {
-        (codec == quic::CODEC_H264).then_some(H264_MAX_PIXELS_PER_SECOND)
+    fn max_pixel_rate(&self, codec: Codec) -> Option<u64> {
+        match codec {
+            Codec::H264 => Some(H264_MAX_PIXELS_PER_SECOND),
+            Codec::H265 | Codec::Av1 | Codec::PyroWave => None,
+        }
     }
 }
 
