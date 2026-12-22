@@ -8,9 +8,39 @@ use pf_ps5_sys::user::*;
 
 const RESCAN: Duration = Duration::from_secs(1);
 
+/// The scePad calls whose last answer each pad remembers.
+#[derive(Clone, Copy)]
+enum Call {
+    LightBar,
+    TriggerL2,
+    TriggerR2,
+    Rumble,
+    VibrationMode,
+}
+
+const CALL_NAMES: [&str; 5] = ["light bar", "L2 effect", "R2 effect", "rumble", "vibration mode"];
+
 struct Open {
     user: i32,
     handle: i32,
+    /// Indexed by [`Call`]: 0, or the code scePad last refused with.
+    answers: [i32; CALL_NAMES.len()],
+}
+
+impl Open {
+    /// Logs an answer only when it differs from this pad's last one for the same call.
+    fn note(&mut self, slot: usize, call: Call, rc: i32) {
+        let rc = rc.min(0);
+        if std::mem::replace(&mut self.answers[call as usize], rc) == rc {
+            return;
+        }
+        let name = CALL_NAMES[call as usize];
+        if rc == 0 {
+            tracing::info!("pad: slot {slot} {name} accepted again");
+        } else {
+            tracing::warn!("pad: slot {slot} {name} refused: {}", pf_ps5_sys::sce_error(rc));
+        }
+    }
 }
 
 pub struct Ps5Pads {
@@ -42,7 +72,7 @@ impl Ps5Pads {
         if unsafe { sceUserServiceGetLoginUserIdList(&mut list) } != 0 {
             return;
         }
-        for (slot, &user) in self.slots.iter_mut().zip(list.user_id.iter()) {
+        for (index, (slot, &user)) in self.slots.iter_mut().zip(list.user_id.iter()).enumerate() {
             match (slot.as_ref(), user) {
                 (Some(open), u) if open.user == u => {}
                 (Some(open), _) => {
@@ -61,17 +91,19 @@ impl Ps5Pads {
                         continue;
                     }
                     // SAFETY: a handle just opened.
-                    unsafe { scePadSetVibrationMode(handle, VIBRATION_MODE_RUMBLE) };
+                    let mode = unsafe { scePadSetVibrationMode(handle, VIBRATION_MODE_RUMBLE) };
                     let motion = motion_sensor_on(handle).map_or_else(pf_ps5_sys::sce_error, pf_ps5_sys::sce_error);
                     tracing::info!("pad: user {u:#x} on handle {handle}, motion sensor {motion}");
-                    *slot = Some(Open { user: u, handle });
+                    let mut open = Open {
+                        user: u,
+                        handle,
+                        answers: Default::default(),
+                    };
+                    open.note(index, Call::VibrationMode, mode);
+                    *slot = Some(open);
                 }
             }
         }
-    }
-
-    fn handle(&self, slot: u8) -> Option<i32> {
-        self.slots.get(usize::from(slot))?.as_ref().map(|o| o.handle)
     }
 }
 
@@ -95,7 +127,11 @@ impl Pads for Ps5Pads {
     }
 
     fn feedback(&mut self, slot: u8, feedback: &PadFeedback) {
-        let Some(handle) = self.handle(slot) else { return };
+        let slot = usize::from(slot);
+        let Some(open) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
+            return;
+        };
+        let handle = open.handle;
         // SAFETY: a live handle; every parameter is a local that outlives its call.
         unsafe {
             match feedback {
@@ -104,7 +140,7 @@ impl Pads for Ps5Pads {
                         large_motor: crate::pad_map::motor(*low),
                         small_motor: crate::pad_map::motor(*high),
                     };
-                    scePadSetVibration(handle, &p);
+                    open.note(slot, Call::Rumble, scePadSetVibration(handle, &p));
                 }
                 PadFeedback::Light { r, g, b } => {
                     let p = ScePadLightBarParam {
@@ -113,25 +149,31 @@ impl Pads for Ps5Pads {
                         b: *b,
                         reserved: 255,
                     };
-                    scePadSetLightBar(handle, &p);
+                    open.note(slot, Call::LightBar, scePadSetLightBar(handle, &p));
                 }
                 PadFeedback::Trigger { which, effect } => {
                     if let Some(p) = crate::triggers::param(*which, effect) {
-                        scePadSetTriggerEffect(handle, &p);
+                        let call = if p.trigger_mask == TRIGGER_L2 {
+                            Call::TriggerL2
+                        } else {
+                            Call::TriggerR2
+                        };
+                        open.note(slot, call, scePadSetTriggerEffect(handle, &p));
                     }
                 }
                 // A game's Switch rumble report: the host never sends one to a DualSense.
                 PadFeedback::Hd(_) => {}
                 PadFeedback::Haptics(on) => {
                     // The motors stop before the coils change hands.
-                    scePadSetVibration(handle, &ScePadVibrationParam::default());
+                    let still = ScePadVibrationParam::default();
+                    open.note(slot, Call::Rumble, scePadSetVibration(handle, &still));
                     let mode = if *on {
                         VIBRATION_MODE_HAPTICS
                     } else {
                         VIBRATION_MODE_RUMBLE
                     };
                     let rc = scePadSetVibrationMode(handle, mode);
-                    tracing::info!("pad: slot {slot} vibration mode {mode}: {}", pf_ps5_sys::sce_error(rc));
+                    open.note(slot, Call::VibrationMode, rc);
                 }
             }
         }
