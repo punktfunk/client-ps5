@@ -1,25 +1,31 @@
-//! libSceVideoOut outside Mesa's WSI: the display's HDR capability, read before the WSI opens the
-//! output for the process, and two probes. HDR10 scan-out registers buffers in the HDR10 pixel
-//! format and flips solid PQ fills, so the 64 KiB tiling needs no swizzle. Output mode asks the
-//! output for each colorimetry and for a variable refresh, under a grey SDR picture.
+//! libSceVideoOut beside Mesa's WSI: the display's HDR capability, read before the WSI opens the
+//! output for the process; a variable refresh of the output the WSI opened; and two probes. HDR10
+//! scan-out registers buffers in the HDR10 pixel format and flips solid PQ fills, so the 64 KiB
+//! tiling needs no swizzle. Output mode asks the output for each colorimetry and for a variable
+//! refresh, under a grey SDR picture.
 
 use core::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::kernel;
+use crate::{kernel, sce_error, vrr};
 
 const USER_SYSTEM: i32 = 0xff;
 /// Packed R10 G10 B10 A2, red in the low bits; the format tags the output BT.2020 / PQ.
 pub const FORMAT_HDR10: u64 = 0x8100_0704_2200_0000;
 const TILING_64KB_R_X: u32 = 0;
 const FORMAT_SDR: u64 = 0x8000_0000_0000_0000;
+/// A flip at the next vblank, and one at the next line.
 const FLIP_VSYNC: u32 = 1;
+const FLIP_HSYNC: u32 = 2;
 /// `sceVideoOutConfigureOutput` presets: the output's own mode, and 119.88 Hz.
 const REQUEST_DEFAULT: u32 = 1;
 const REQUEST_120_HZ: u32 = 15;
 /// Opaque mid grey in the SDR format.
 const GREY: u32 = 0xff80_8080;
-/// The flip status record's words (Mesa's `wsi_common_videoout.c` reads the fourth).
+/// The flip and vblank status records' words, a count and its process time first (shadPS4
+/// `video_out.h`; Mesa's `wsi_common_videoout.c` reads the flip record's fourth).
 const STATUS_WORDS: usize = 16;
 const STATUS_PROCESS_TIME: usize = 1;
 const STATUS_FLIP_ARG: usize = 3;
@@ -66,6 +72,41 @@ type ConfigureOutputMode = unsafe extern "C" fn(i32, u32, *const Mode, *const c_
 type VrrUnpeg = unsafe extern "C" fn(i32) -> i32;
 type VrrPeg = unsafe extern "C" fn(i32, u64, u64) -> i32;
 
+/// The two calls of a variable refresh. The SDK's stub has neither name.
+struct Vrr {
+    unpeg: VrrUnpeg,
+    peg: VrrPeg,
+}
+
+impl Vrr {
+    /// `Err` is the lookup's code: system software 4.50 has neither call.
+    fn find() -> Result<Self, i32> {
+        let module = kernel::module("libSceVideoOut.sprx")?;
+        let unpeg = kernel::export(module, c"sceVideoOutVrrUnpegFromFixedRate")?;
+        let peg = kernel::export(module, c"sceVideoOutVrrPegToFixedRate")?;
+        // SAFETY: both are the module's exports under their own names: a handle, and a handle
+        // with two reserved words.
+        Ok(unsafe {
+            Self {
+                unpeg: core::mem::transmute::<*mut c_void, VrrUnpeg>(unpeg),
+                peg: core::mem::transmute::<*mut c_void, VrrPeg>(peg),
+            }
+        })
+    }
+
+    /// Lets flips set the refresh of `handle`'s output.
+    fn unpeg(&self, handle: i32) -> i32 {
+        // SAFETY: a plain call; a handle `VideoOut` does not know is an error code.
+        unsafe { (self.unpeg)(handle) }
+    }
+
+    /// Holds the refresh at the output's mode again. Refused without an unpeg before it.
+    fn peg(&self, handle: i32) -> i32 {
+        // SAFETY: as above; the reserved words are zero.
+        unsafe { (self.peg)(handle, 0, 0) }
+    }
+}
+
 #[repr(C)]
 struct Buffer {
     data: *mut c_void,
@@ -74,7 +115,15 @@ struct Buffer {
 }
 
 extern "C" {
+    // The wrapped names' own functions (`scripts/link-title.sh`): what this crate opens and
+    // flips itself never passes the wraps below.
+    #[link_name = "__real_sceVideoOutOpen"]
     fn sceVideoOutOpen(user: i32, bus: i32, index: i32, param: *const c_void) -> i32;
+    #[link_name = "__real_sceVideoOutSubmitFlip"]
+    fn sceVideoOutSubmitFlip(handle: i32, index: i32, mode: u32, arg: i64) -> i32;
+    #[link_name = "__real_sceAgcDriverSubmitDcb"]
+    fn sceAgcDriverSubmitDcb(description: *const c_void) -> i32;
+    fn sceAgcSuspendPoint() -> i32;
     fn sceVideoOutClose(handle: i32) -> i32;
     fn sceVideoOutSetFlipRate(handle: i32, rate: i32) -> i32;
     fn sceVideoOutConfigureOutput(
@@ -104,8 +153,8 @@ extern "C" {
         r: i32,
         option: *mut c_void,
     ) -> i32;
-    fn sceVideoOutSubmitFlip(handle: i32, index: i32, mode: u32, arg: i64) -> i32;
     fn sceVideoOutWaitVblank(handle: i32) -> i32;
+    fn sceVideoOutGetVblankStatus(handle: i32, status: *mut [u64; STATUS_WORDS]) -> i32;
     fn sceVideoOutGetFlipStatus(handle: i32, status: *mut [u64; STATUS_WORDS]) -> i32;
     /// Positive where the output takes `request`.
     fn sceVideoOutIsOutputSupported(
@@ -143,6 +192,137 @@ pub fn device_capability() -> Result<(u64, usize), i32> {
     // SAFETY: `handle` came from sceVideoOutOpen and isn't used again.
     unsafe { sceVideoOutClose(handle) };
     answer
+}
+
+/// The output Mesa's WSI opened, negative before it did. Only the WSI calls the wrapped
+/// `sceVideoOutOpen`, so no handle this crate opens lands here. The WSI opens one for the
+/// process's life and never closes it.
+static WSI: AtomicI32 = AtomicI32::new(-1);
+/// Flips set the refresh of the WSI's output.
+static UNPEGGED: AtomicBool = AtomicBool::new(false);
+/// Flips that started a scan-out at once since the last [`unpeg`], and the process time of the
+/// latest.
+static AT_ONCE: AtomicU32 = AtomicU32::new(0);
+static AT_ONCE_US: AtomicU64 = AtomicU64::new(0);
+/// The answer to such a flip the output refused, 0 while it refused none.
+static REFUSED: AtomicI32 = AtomicI32::new(0);
+
+/// `sceVideoOutOpen` as Mesa's WSI calls it, bound with `--wrap=sceVideoOutOpen`.
+///
+/// # Safety
+/// As `sceVideoOutOpen`.
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_sceVideoOutOpen(user: i32, bus: i32, index: i32, param: *const c_void) -> i32 {
+    // SAFETY: the caller's arguments, passed through.
+    let handle = unsafe { sceVideoOutOpen(user, bus, index, param) };
+    if handle >= 0 {
+        WSI.store(handle, Relaxed);
+    }
+    handle
+}
+
+/// `sceVideoOutSubmitFlip` as Mesa's WSI calls it, always for the next vblank. A display that
+/// waits for a flip has no vblank before its own refresh at 48 Hz, so there an unpegged output
+/// takes the flip at once. Bound with `--wrap=sceVideoOutSubmitFlip`.
+///
+/// # Safety
+/// As `sceVideoOutSubmitFlip`.
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_sceVideoOutSubmitFlip(handle: i32, index: i32, mode: u32, arg: i64) -> i32 {
+    let variable = UNPEGGED.load(Relaxed) && REFUSED.load(Relaxed) == 0;
+    if variable && mode == FLIP_VSYNC && since_scan_us(handle).is_some_and(vrr::idle) {
+        // SAFETY: the caller's arguments but for the mode.
+        let rc = unsafe { sceVideoOutSubmitFlip(handle, index, FLIP_HSYNC, arg) };
+        if rc == 0 {
+            // SAFETY: a clock read.
+            AT_ONCE_US.store(unsafe { kernel::sceKernelGetProcessTime() }, Relaxed);
+            AT_ONCE.fetch_add(1, Relaxed);
+            return 0;
+        }
+        REFUSED.store(rc, Relaxed);
+    }
+    // SAFETY: the caller's arguments, passed through.
+    unsafe { sceVideoOutSubmitFlip(handle, index, mode, arg) }
+}
+
+/// Mesa's GPU submission, bound with `--wrap=sceAgcDriverSubmitDcb`. The console starts one at
+/// the next vblank unless a suspend point follows it, and an unpegged display may have none for
+/// 20.8 ms. Mesa's suspend point comes from a thread of its own, which can be late, so an
+/// unpegged output gets one here as well.
+///
+/// # Safety
+/// As `sceAgcDriverSubmitDcb`.
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_sceAgcDriverSubmitDcb(description: *const c_void) -> i32 {
+    // SAFETY: the caller's argument, passed through.
+    let rc = unsafe { sceAgcDriverSubmitDcb(description) };
+    if rc == 0 && UNPEGGED.load(Relaxed) {
+        // SAFETY: takes nothing; the submission it follows was accepted.
+        unsafe { sceAgcSuspendPoint() };
+    }
+    rc
+}
+
+/// Microseconds since the output last began a scan-out: at its last vblank, or at a flip that
+/// went out at once after it. `None` where the output's record can't be read.
+fn since_scan_us(handle: i32) -> Option<u64> {
+    let mut status = [0_u64; STATUS_WORDS];
+    // SAFETY: `status` is the record's full size; the clock read takes nothing.
+    let (read, now) = unsafe {
+        (
+            sceVideoOutGetVblankStatus(handle, &mut status),
+            kernel::sceKernelGetProcessTime(),
+        )
+    };
+    let began = status[STATUS_PROCESS_TIME].max(AT_ONCE_US.load(Relaxed));
+    now.checked_sub(began).filter(|_| read == 0)
+}
+
+fn vrr_calls() -> &'static Result<Vrr, i32> {
+    static CALLS: OnceLock<Result<Vrr, i32>> = OnceLock::new();
+    CALLS.get_or_init(Vrr::find)
+}
+
+/// Lets flips set the refresh of the WSI's output, with the call's answer; `Err` says why the
+/// output keeps its fixed rate.
+pub fn unpeg() -> Result<i32, String> {
+    let handle = WSI.load(Relaxed);
+    if handle < 0 {
+        return Err("the WSI opened no output".into());
+    }
+    let calls = vrr_calls()
+        .as_ref()
+        .map_err(|&code| format!("the system software has no call for it: {}", sce_error(code)))?;
+    // A vblank record that names another clock would send every flip to the display's own
+    // refresh. No output goes 50 ms without a vblank.
+    match since_scan_us(handle) {
+        Some(0..=50_000) => {}
+        other => return Err(format!("the last vblank reads {other:?} us ago")),
+    }
+    let answer = vrr::release(|| calls.unpeg(handle), || calls.peg(handle))
+        .map_err(|code| format!("unpeg -> {}", sce_error(code)))?;
+    REFUSED.store(0, Relaxed);
+    AT_ONCE.store(0, Relaxed);
+    UNPEGGED.store(true, Relaxed);
+    Ok(answer)
+}
+
+/// Holds the WSI's output at its fixed rate again, with the call's answer.
+pub fn peg() -> i32 {
+    UNPEGGED.store(false, Relaxed);
+    match vrr_calls() {
+        Ok(calls) => calls.peg(WSI.load(Relaxed)),
+        Err(code) => *code,
+    }
+}
+
+/// Flips that found the display waiting since the last [`unpeg`], or the answer to one that was
+/// refused.
+pub fn flips_at_once() -> Result<u32, i32> {
+    match REFUSED.load(Relaxed) {
+        0 => Ok(AT_ONCE.load(Relaxed)),
+        code => Err(code),
+    }
 }
 
 /// One solid fill: a name, its 10-bit PQ codes, and how long it shows.
@@ -462,26 +642,11 @@ fn output_modes(handle: i32, say: &mut dyn FnMut(String)) -> Result<(), i32> {
         )),
     }
 
-    match (
-        kernel::export(module, c"sceVideoOutVrrUnpegFromFixedRate"),
-        kernel::export(module, c"sceVideoOutVrrPegToFixedRate"),
-    ) {
-        (Ok(unpeg), Ok(peg)) => {
-            // SAFETY: both are the module's exports under their own names: a handle, and a
-            // handle with two reserved words.
-            let (unpeg, peg) = unsafe {
-                (
-                    core::mem::transmute::<*mut c_void, VrrUnpeg>(unpeg),
-                    core::mem::transmute::<*mut c_void, VrrPeg>(peg),
-                )
-            };
-            // SAFETY: plain calls on a live handle.
-            let (configured, unpegged) = unsafe {
-                (
-                    sceVideoOutConfigureOutput(handle, REQUEST_120_HZ, null, null, null),
-                    unpeg(handle),
-                )
-            };
+    match Vrr::find() {
+        Ok(calls) => {
+            // SAFETY: a plain call on a live handle.
+            let configured = unsafe { sceVideoOutConfigureOutput(handle, REQUEST_120_HZ, null, null, null) };
+            let unpegged = calls.unpeg(handle);
             say(format!("119.88 Hz -> {configured:#010x}, unpeg -> {unpegged:#010x}"));
             for fps in PACES {
                 say(format!(
@@ -489,19 +654,13 @@ fn output_modes(handle: i32, say: &mut dyn FnMut(String)) -> Result<(), i32> {
                     paced(handle, fps, 3, &mut flip)
                 ));
             }
-            // SAFETY: as above.
-            let pegged = unsafe { peg(handle, 0, 0) };
-            say(format!("peg -> {pegged:#010x}"));
+            say(format!("peg -> {:#010x}", calls.peg(handle)));
             say(format!(
                 "pegged 90 fps: spacing {:?} us",
                 paced(handle, 90, 3, &mut flip)
             ));
         }
-        (unpeg, peg) => say(format!(
-            "vrr peg not exported: unpeg {:#010x}, peg {:#010x}",
-            unpeg.err().unwrap_or(0),
-            peg.err().unwrap_or(0)
-        )),
+        Err(code) => say(format!("vrr calls not exported: {code:#010x}")),
     }
     Ok(())
 }
