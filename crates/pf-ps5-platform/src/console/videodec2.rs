@@ -22,6 +22,8 @@ use pf_ps5_vk::{GpuDevice, Picture, Planes, VideoSlot};
 use punktfunk_core::quic::Codec;
 use punktfunk_core::reanchor::DecoderClass;
 
+use crate::decode_cost::{self, Fit};
+
 /// Frame slots the decoder writes into; a slot is free again once its copy has finished.
 const FRAME_SLOTS: usize = 4;
 /// Plane copies in flight on the GPU. Each is waited only when its command buffer comes round
@@ -460,6 +462,7 @@ impl Drop for Session {
 struct Decoder {
     dev: Arc<GpuDevice>,
     ten_bit: bool,
+    hevc: bool,
     /// The visible picture.
     width: u32,
     height: u32,
@@ -496,10 +499,15 @@ struct Timing {
     decode_max_us: u32,
     copy_us: u64,
     copy_max_us: u32,
+    /// The decode time against the unit's size, since the decoder opened.
+    fit: Fit,
+    /// The slices the host put into this window's first unit.
+    slices: usize,
+    workers: u64,
 }
 
 impl Timing {
-    fn new() -> Self {
+    fn new(workers: u64) -> Self {
         Self {
             since: Instant::now(),
             pictures: 0,
@@ -508,11 +516,17 @@ impl Timing {
             decode_max_us: 0,
             copy_us: 0,
             copy_max_us: 0,
+            fit: Fit::default(),
+            slices: 0,
+            workers,
         }
     }
 
     /// `None` as `copy_us` is a unit that brought no picture.
-    fn note(&mut self, decode_us: u32, copy_us: Option<u32>) {
+    fn note(&mut self, au: &[u8], hevc: bool, decode_us: u32, copy_us: Option<u32>) {
+        if self.pictures + self.empty == 0 {
+            self.slices = decode_cost::slices(au, hevc);
+        }
         self.decode_us += u64::from(decode_us);
         self.decode_max_us = self.decode_max_us.max(decode_us);
         match copy_us {
@@ -520,6 +534,7 @@ impl Timing {
                 self.pictures += 1;
                 self.copy_us += u64::from(us);
                 self.copy_max_us = self.copy_max_us.max(us);
+                self.fit.add(au.len(), decode_us);
             }
             None => self.empty += 1,
         }
@@ -529,15 +544,25 @@ impl Timing {
         let calls = u64::from(self.pictures + self.empty).max(1);
         let ms = |us: u64| us as f64 / 1000.0;
         tracing::debug!(
-            "videodec2[2s]: {} pictures, {} without one; decode mean {:.1}ms max {:.1}ms; copy mean {:.1}ms max {:.1}ms",
+            "videodec2[2s]: {} pictures, {} without one; decode mean {:.1}ms max {:.1}ms; copy mean {:.1}ms max {:.1}ms; {}",
             self.pictures,
             self.empty,
             ms(self.decode_us / calls),
             ms(u64::from(self.decode_max_us)),
             ms(self.copy_us / u64::from(self.pictures.max(1))),
             ms(u64::from(self.copy_max_us)),
+            self.cost(),
         );
-        *self = Self::new();
+        *self = Self {
+            fit: self.fit,
+            slices: self.slices,
+            ..Self::new(self.workers)
+        };
+    }
+
+    /// The decoder's cost so far, with what it was measured on.
+    fn cost(&self) -> String {
+        format!("cost {}, {} slices, workers {:#x}", self.fit, self.slices, self.workers)
     }
 }
 
@@ -706,6 +731,7 @@ impl Decoder {
             Ok(Self {
                 dev,
                 ten_bit,
+                hevc: setup.codec_type == CODEC_HEVC,
                 width: spec.width,
                 height: spec.height,
                 uploads,
@@ -715,7 +741,7 @@ impl Decoder {
                 pool,
                 copies,
                 next_copy: 0,
-                timing: Timing::new(),
+                timing: Timing::new(setup.workers),
                 color: ColorDesc {
                     primaries: spec.color.primaries,
                     transfer: spec.color.transfer,
@@ -738,7 +764,7 @@ impl Decoder {
         let out = self.session.decode(au, slot)?;
         let decode_us = self.session.decode_us;
         let Some(out) = out else {
-            self.timing.note(decode_us, None);
+            self.timing.note(au, self.hevc, decode_us, None);
             return Ok(None);
         };
         let index = self
@@ -749,7 +775,7 @@ impl Decoder {
             .ok_or_else(|| anyhow!("decoder wrote outside the frame pool"))?;
         let copying = Instant::now();
         let planes = self.copy(index, &out)?;
-        self.timing.note(decode_us, Some(micros(copying)));
+        self.timing.note(au, self.hevc, decode_us, Some(micros(copying)));
         Ok(planes.map(|planes| (planes, out.height)))
     }
 
@@ -1034,6 +1060,11 @@ fn check(rc: i32, what: &str) -> Result<()> {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
+        tracing::info!(
+            "videodec2: closed after {} pictures; {}",
+            self.timing.fit.pictures(),
+            self.timing.cost()
+        );
         let dev = self.dev.clone();
         {
             let _q = dev.vkd.queue_lock.guard();
