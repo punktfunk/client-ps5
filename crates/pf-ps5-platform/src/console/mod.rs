@@ -14,6 +14,8 @@ use pf_console_app::core::caps::VideoCaps;
 use pf_console_app::core::media::VideoSink;
 use pf_console_app::logger::launch_param;
 use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
+use pf_ps5_sys::videoout;
+use pf_ps5_vk::refresh::Switch;
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
 use punktfunk_core::quic::Codec;
 
@@ -159,8 +161,8 @@ fn keep_off_decoder_cpus() {
 /// on the next launch. An unreadable capability keeps HDR on; the presenter still falls back to
 /// SDR when the output refuses HDR10.
 fn display_hdr() -> bool {
-    use pf_ps5_sys::videoout::{device_capability, CAPABILITY_BT2020_PQ};
     use std::io::Write as _;
+    use videoout::{device_capability, CAPABILITY_BT2020_PQ};
     let (hdr, line) = match device_capability() {
         Ok((word, size)) => {
             let hdr = word & CAPABILITY_BT2020_PQ != 0;
@@ -241,7 +243,12 @@ fn bring_up() -> Result<Platform> {
     let hdr = display_hdr();
     let dev = Arc::new(GpuDevice::new(entry(), Target::Display).context("bring up the GPU")?);
     let slot = Arc::new(VideoSlot::default());
-    let presenter = Presenter::new(dev.clone(), slot.clone()).context("bring up the display")?;
+    let refresh = Switch {
+        unpeg: videoout::unpeg,
+        peg: videoout::peg,
+        at_once: videoout::flips_at_once,
+    };
+    let presenter = Presenter::new(dev.clone(), slot.clone(), Some(refresh)).context("bring up the display")?;
     let languages = system_languages();
     let device = DeviceInfo {
         platform: "ps5",
