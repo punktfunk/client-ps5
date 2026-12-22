@@ -56,8 +56,8 @@ itself. It runs twice: the second launch checks that its files and its pairing s
    end it shows four colour fills for half a minute, then a grey picture for about a minute
    while the television changes mode several times. During the grey picture, note when the
    television shows its HDR badge and what refresh rate its information bar reads. Hold the
-   controller for the last check: it buzzes on one side, then the other, then rumbles. Note
-   which side came first.
+   controller for the next check: it buzzes on one side, then the other, then rumbles. Note
+   which side came first. The last check measures the video decoder for about two minutes.
 5. Fetch its log. It prints one line: `ok: …`, `FAILED (…): …` or `STOPPED in …`.
 
    ```sh
@@ -104,6 +104,63 @@ its highest refresh rate, and whether the console is on a cable or Wi-Fi.
    ```
 
 5. Run `task fetch-bundle` and send the line and the folder.
+
+## Round 4: bitrate, VRR, triggers
+
+Four short tests. Each stands alone: run the ones your setup allows. With every report, name
+the host's graphics card and say whether the console is on a cable or Wi-Fi.
+
+### A. Decoder benchmark (no host needed, 3 minutes)
+
+```sh
+task probe-deploy
+task probe-bench
+```
+
+Launch **Punktfunk Probe** and wait until it closes, about two minutes. Then:
+
+```sh
+task probe-fetch
+```
+
+Send the `vd2-bench:` lines it prints. `task probe-host` turns the full probe back on.
+
+### B. A stream at a high fixed bitrate
+
+1. In **Punktfunk**, open **Settings**, set **Video codec** to HEVC and **Bitrate** to
+   150 Mbit/s, then choose **Quit**.
+2. Run a 60 second stream on a busy game scene and fetch it:
+
+   ```sh
+   TELEMETRY_LEVEL=debug task deploy
+   task test-run -- stream 192.168.1.20 60
+   task fetch-bundle
+   ```
+
+3. Do it again at 250 Mbit/s. Send both folders and say whether the picture stuttered or fell
+   behind.
+4. Optional, NVIDIA hosts only: repeat step 2 with `DECODER_SLICES=16` and then
+   `DECODER_SLICES=32` in front of `task deploy`. A stutter here is a result, not a mistake.
+
+### C. VRR
+
+Start the live log first (see **Playing**, below).
+
+1. Turn VRR on in the console's settings. Stream a game held at 60 frames a second for two
+   minutes, then one at about 45. End the stream.
+2. Turn VRR off and stream for a minute.
+3. Send `live.log`, what the television's refresh readout showed in each case, and any
+   tearing, flicker or black flash, with when it happened.
+
+### D. Triggers and light bar
+
+Start the live log first. On the host, play a game that drives a DualSense's adaptive
+triggers.
+
+1. Switch between a few weapons or tools, then quit the game to the desktop.
+2. Each trigger effect should change or clear, with nothing left on the trigger afterwards. The
+   light bar should follow the game.
+3. Send `live.log`, the game's name, and what felt wrong and when.
 
 ## Playing
 
