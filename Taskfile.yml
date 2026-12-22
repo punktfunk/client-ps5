@@ -93,7 +93,7 @@ tasks:
       - python3 scripts/unpack.py {{.CLI_ARGS}}
 
   deploy:
-    desc: Upload dist/<TITLE_ID>/ over FTP (TELEMETRY=ip:port streams the log to `nc -lk port`)
+    desc: Upload dist/<TITLE_ID>/ over FTP (TELEMETRY=ip:port streams the log to `nc -lk port`; DECODER_SLICES and DECODER_WORKERS are for test runs)
     cmds: [python3 scripts/deploy.py]
 
   probe-deploy:

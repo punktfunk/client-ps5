@@ -557,8 +557,9 @@ impl Vd2Lane {
         Self { dev, slot }
     }
 
-    pub fn open(&self, spec: &StreamSpec) -> Result<Box<dyn VideoSink>> {
-        let decoder = Decoder::new(self.dev.clone(), spec)?;
+    /// `workers` is the CPUs asked for the decoder's workers.
+    pub fn open(&self, spec: &StreamSpec, workers: u64) -> Result<Box<dyn VideoSink>> {
+        let decoder = Decoder::new(self.dev.clone(), spec, workers)?;
         Ok(Box::new(Vd2Sink {
             decoder: Mutex::new(decoder),
             slot: self.slot.clone(),
@@ -623,10 +624,25 @@ fn dpb_frames(codec_type: u32, width: u32, coded_height: u32) -> i32 {
 }
 
 impl Decoder {
-    fn new(dev: Arc<GpuDevice>, spec: &StreamSpec) -> Result<Self> {
+    /// Asks for `workers` as the decoder's CPUs, then for [`DEFAULT_AFFINITY`] where Videodec2
+    /// refuses them.
+    fn new(dev: Arc<GpuDevice>, spec: &StreamSpec, workers: u64) -> Result<Self> {
         let ten_bit = spec.bit_depth >= 10;
-        let setup = Setup::new(spec.codec, ten_bit, spec.width, spec.height, spec.refresh_hz)?;
-        let session = Session::open(&setup, FRAME_SLOTS)?;
+        let mut setup = Setup::new(spec.codec, ten_bit, spec.width, spec.height, spec.refresh_hz)?;
+        let session = match Session::open(&Setup { workers, ..setup }, FRAME_SLOTS) {
+            Ok(session) => {
+                setup.workers = workers;
+                session
+            }
+            Err(e) if workers != setup.workers => {
+                tracing::warn!(
+                    "videodec2: workers {workers:#x} refused, taking {:#x}: {e:#}",
+                    setup.workers
+                );
+                Session::open(&setup, FRAME_SLOTS)?
+            }
+            Err(e) => return Err(e),
+        };
         let uploads = session
             .frames
             .iter()
