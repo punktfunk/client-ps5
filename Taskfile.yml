@@ -85,6 +85,8 @@ tasks:
     cmds:
       - bash scripts/cargo-ps5.sh build --probe
       - bash scripts/link-title.sh target/x86_64-sie-ps5/release/libpf_ps5_title.a {{.PROBE_ID}} "Punktfunk Probe"
+      # The clips of the vd2-bench check, which it reads from /app0/vd2-bench.
+      - cp -R assets/vd2-bench dist/{{.PROBE_ID}}/vd2-bench
       - cd dist && rm -f {{.PROBE_ID}}.zip && zip -qr {{.PROBE_ID}}.zip {{.PROBE_ID}} && sha256sum {{.PROBE_ID}}.zip > {{.PROBE_ID}}.zip.sha256
 
   unpack:
@@ -106,6 +108,11 @@ tasks:
     env: { TITLE_ID: '{{.PROBE_ID}}' }
     cmds:
       - python3 scripts/probe.py host {{.CLI_ARGS}}
+
+  probe-bench:
+    desc: Make the probe run the decoder benchmark alone, until the next probe-host
+    env: { TITLE_ID: '{{.PROBE_ID}}' }
+    cmds: [python3 scripts/probe.py bench]
 
   probe-fetch:
     desc: Fetch the probe's log into bundles/<probe id>/ and print its verdict
