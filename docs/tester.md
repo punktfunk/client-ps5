@@ -139,8 +139,6 @@ Send the `vd2-bench:` lines it prints. `task probe-host` turns the full probe ba
 
 3. Do it again at 250 Mbit/s. Send both folders and say whether the picture stuttered or fell
    behind.
-4. Optional, NVIDIA hosts only: repeat step 2 with `DECODER_SLICES=16` and then
-   `DECODER_SLICES=32` in front of `task deploy`. A stutter here is a result, not a mistake.
 
 ### C. VRR
 
