@@ -16,6 +16,8 @@ use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoD
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
 use punktfunk_core::quic::Codec;
 
+pub use videodec2::{loaded as videodec2_loaded, Session, Setup};
+
 /// Title-local writable storage; present when `param.json` sets `downloadDataSize`.
 const DOWNLOAD0: &str = "/download0";
 /// Where a payload launch (ELF loader, no title sandbox) keeps its files instead.
@@ -193,8 +195,10 @@ fn system_fonts(language: Option<&str>) -> Vec<PathBuf> {
     found.map(|d| crate::fonts::faces(d, language)).unwrap_or_default()
 }
 
-/// The data directory and the kernel log, for the probe, which needs nothing else.
+/// The data directory and the kernel log, for the probe. Videodec2 loads first, as in
+/// [`bring_up`].
 pub fn probe_parts() -> (PathBuf, Box<dyn std::io::Write + Send>) {
+    videodec2::warm_up();
     (storage().0, Box::new(klog::Klog::default()))
 }
 

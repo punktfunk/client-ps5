@@ -7,6 +7,7 @@
 //! staging buffer first (step 3). The probe's `vd2-import` line says which step a console takes.
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -96,12 +97,60 @@ impl Drop for Flexible {
     }
 }
 
+/// A Videodec2 compute queue and the memory it runs in, which outlives it.
+struct ComputeQueue {
+    queue: *mut c_void,
+    _memory: Direct,
+}
+
+impl ComputeQueue {
+    fn new() -> Result<Self> {
+        // SAFETY: `cm` is a local out-parameter; the memory handed to the queue is owned by the
+        // returned value, which releases the queue before the memory drops.
+        unsafe {
+            let mut cm = Videodec2ComputeMemory::new();
+            check(sceVideodec2QueryComputeMemoryInfo(&mut cm), "query compute memory")?;
+            let memory = Direct::new(cm.cpu_gpu_size as usize, PROT_CPU_GPU_RW)?;
+            cm.cpu_gpu = memory.addr;
+            cm.cpu_gpu_size = memory.len as u64;
+            let mut queue = std::ptr::null_mut();
+            check(
+                sceVideodec2AllocateComputeQueue(&Videodec2ComputeConfig::new(), &cm, &mut queue),
+                "allocate compute queue",
+            )?;
+            Ok(Self { queue, _memory: memory })
+        }
+    }
+}
+
+impl Drop for ComputeQueue {
+    fn drop(&mut self) {
+        // SAFETY: the decoder on this queue was deleted before its `Session` dropped the queue.
+        unsafe {
+            sceVideodec2ReleaseComputeQueue(self.queue);
+        }
+    }
+}
+
+/// What loading the module answered: 0 once loaded, `i32::MIN` before [`warm_up`] ran.
+static LOADED: AtomicI32 = AtomicI32::new(i32::MIN);
+
+/// Whether [`warm_up`] loaded the module, or the console's code where it didn't.
+pub fn loaded() -> Result<()> {
+    match LOADED.load(Ordering::Relaxed) {
+        0 => Ok(()),
+        i32::MIN => bail!("Videodec2 was never loaded"),
+        rc => bail!("load Videodec2: {}", pf_ps5_sys::sce_error(rc)),
+    }
+}
+
 /// Loads the module and asks for the compute memory once, before anything that could take the
 /// process out of its sandbox (the 13.60 trap). Call first thing at start-up.
 pub fn warm_up() {
     // SAFETY: plain calls; `mem` is a local out-parameter.
     unsafe {
         let rc = pf_ps5_sys::sysmodule::sceSysmoduleLoadModule(pf_ps5_sys::sysmodule::VIDEODEC2);
+        LOADED.store(rc, Ordering::Relaxed);
         if rc != 0 {
             tracing::warn!("videodec2: load module: {}", pf_ps5_sys::sce_error(rc));
             return;
@@ -131,15 +180,14 @@ enum Upload {
     },
 }
 
-/// One frame slot: the direct memory the decoder writes and the buffer the GPU copy reads it
-/// through. The buffer and its memory go before the mapping they may import.
-struct FrameSlot {
+/// The buffer the GPU copy reads one of the session's frame slots through. It goes before the
+/// session, whose mapping it may import.
+struct SlotBuffer {
     dev: Arc<GpuDevice>,
-    mem: Direct,
     upload: Upload,
 }
 
-impl Drop for FrameSlot {
+impl Drop for SlotBuffer {
     fn drop(&mut self) {
         let (Upload::Imported { buffer, memory } | Upload::Staged { buffer, memory, .. }) = self.upload;
         // SAFETY: no copy reads the buffer any more: `Decoder` idles the device before its
@@ -151,8 +199,8 @@ impl Drop for FrameSlot {
     }
 }
 
-/// Runs its closure on drop unless [`Undo::keep`] took it. `Decoder::new` gives back what the
-/// console holds when a later step fails; locals drop in reverse, so before the memory it uses.
+/// Runs its closure on drop unless [`Undo::keep`] took it. `Decoder::new` gives the command pool
+/// back when a later step fails.
 struct Undo<F: FnOnce()>(Option<F>);
 
 impl<F: FnOnce()> Undo<F> {
@@ -191,30 +239,240 @@ impl Drop for PlaneSet {
     }
 }
 
+/// The stream a decoder is created for, and how Videodec2 spreads its work.
+#[derive(Clone, Copy)]
+pub struct Setup {
+    codec_type: u32,
+    profile: u32,
+    level: u32,
+    width: u32,
+    coded_height: u32,
+    /// Pictures the decoder works on at once.
+    pub depth: u32,
+    /// The CPUs the decoder's workers run on.
+    pub workers: u64,
+}
+
+impl Setup {
+    /// One picture at a time, the workers on [`DEFAULT_AFFINITY`].
+    pub fn new(codec: Codec, ten_bit: bool, width: u32, height: u32, hz: u32) -> Result<Self> {
+        let (codec_type, profile, level) = config_for(codec, ten_bit, width, height, hz)?;
+        // HEVC codes 32-row blocks: at 2160 rows a 2160-high decoder refused every picture
+        // (0x811d0302), and console titles size it 2176 (H.264's 16-row macroblocks fit 2160).
+        let align = if codec_type == CODEC_HEVC { 32 } else { 16 };
+        Ok(Self {
+            codec_type,
+            profile,
+            level,
+            width,
+            coded_height: height.div_ceil(align) * align,
+            depth: 1,
+            workers: DEFAULT_AFFINITY,
+        })
+    }
+}
+
+/// One Videodec2 decoder with every mapping it reads and writes: access units in, frame slots out.
+pub struct Session {
+    decoder: *mut c_void,
+    depth: u32,
+    needs_reset: bool,
+    /// The Videodec2 calls' time for the last picture, microseconds.
+    decode_us: u32,
+    // `Drop` deletes the decoder first; the queue and the memory it was given go after it.
+    _queue: ComputeQueue,
+    _gpu: Option<Direct>,
+    _cpu_gpu: Option<Direct>,
+    _cpu: Option<Flexible>,
+    /// An access unit stays in its slot until its picture is out, so one more than `depth`.
+    inputs: Vec<Direct>,
+    next_input: usize,
+    frames: Vec<Direct>,
+}
+
+// SAFETY: the decoder handle and its mappings are used only through `&mut Session`.
+unsafe impl Send for Session {}
+
+impl Session {
+    pub fn open(setup: &Setup, frame_slots: usize) -> Result<Self> {
+        let queue = ComputeQueue::new()?;
+        let mut cfg = Videodec2DecoderConfig::new();
+        cfg.resource_type = RESOURCE_COMPUTE;
+        cfg.codec_type = setup.codec_type;
+        cfg.profile = setup.profile;
+        cfg.max_level = setup.level;
+        cfg.max_width = setup.width as i32;
+        cfg.max_height = setup.coded_height as i32;
+        cfg.max_dpb_frames = dpb_frames(setup.codec_type, setup.width, setup.coded_height);
+        cfg.pipeline_depth = setup.depth;
+        cfg.compute_queue = queue.queue as u64;
+        cfg.cpu_affinity = setup.workers;
+        cfg.cpu_priority = DEFAULT_PRIORITY;
+        cfg.optimize_progressive = 1;
+        // SAFETY: every out-parameter is a local. The memory and the queue handed to the decoder
+        // are owned by the returned `Session`, which deletes the decoder first; a failure before
+        // the decoder exists drops them alone.
+        unsafe {
+            let mut mem = Videodec2DecoderMemory::new();
+            check(
+                sceVideodec2QueryDecoderMemoryInfo(&cfg, &mut mem),
+                "query decoder memory",
+            )?;
+            let cpu = if mem.cpu_size > 0 {
+                let len = page_align(mem.cpu_size as usize);
+                let mut addr = std::ptr::null_mut();
+                check(
+                    sceKernelMapNamedFlexibleMemory(&mut addr, len, PROT_CPU_RW, 0, c"pf-vd2-cpu".as_ptr()),
+                    "map decoder workspace",
+                )?;
+                mem.cpu = addr;
+                mem.cpu_size = len as u64;
+                Some(Flexible { addr, len })
+            } else {
+                None
+            };
+            let gpu = (mem.gpu_size > 0)
+                .then(|| Direct::new(mem.gpu_size as usize, PROT_CPU_W_GPU_RW))
+                .transpose()?;
+            if let Some(g) = &gpu {
+                mem.gpu = g.addr;
+                mem.gpu_size = g.len as u64;
+            }
+            let cpu_gpu = (mem.cpu_gpu_size > 0)
+                .then(|| Direct::new(mem.cpu_gpu_size as usize, PROT_CPU_GPU_RW))
+                .transpose()?;
+            if let Some(g) = &cpu_gpu {
+                mem.cpu_gpu = g.addr;
+                mem.cpu_gpu_size = g.len as u64;
+            }
+            let slots = |count: usize, len: usize| -> Result<Vec<Direct>> {
+                (0..count).map(|_| Direct::new(len, PROT_CPU_W_GPU_RW)).collect()
+            };
+            let inputs = slots(
+                if setup.depth == 1 { 1 } else { setup.depth as usize + 1 },
+                INPUT_SLOT_BYTES,
+            )?;
+            let frames = slots(frame_slots, page_align(mem.max_frame_size as usize))?;
+            let mut decoder = std::ptr::null_mut();
+            check(sceVideodec2CreateDecoder(&cfg, &mem, &mut decoder), "create decoder")?;
+            let session = Self {
+                decoder,
+                depth: setup.depth,
+                needs_reset: false,
+                decode_us: 0,
+                _queue: queue,
+                _gpu: gpu,
+                _cpu_gpu: cpu_gpu,
+                _cpu: cpu,
+                inputs,
+                next_input: 0,
+                frames,
+            };
+            check(sceVideodec2Reset(decoder), "reset")?;
+            Ok(session)
+        }
+    }
+
+    /// Decodes one access unit into frame slot `slot`. `None` is a unit that brought no picture:
+    /// above depth one the picture comes from a later call or from [`Session::flush`]. After an
+    /// error the next unit starts from a reset, so it has to be a keyframe.
+    pub fn decode(&mut self, au: &[u8], slot: usize) -> Result<Option<Videodec2Output>> {
+        let at = &self.inputs[self.next_input];
+        if au.len() > at.len {
+            bail!(
+                "access unit of {} bytes exceeds the {}-byte input slot",
+                au.len(),
+                at.len
+            );
+        }
+        self.next_input = (self.next_input + 1) % self.inputs.len();
+        if self.needs_reset {
+            // SAFETY: a live decoder handle.
+            check(unsafe { sceVideodec2Reset(self.decoder) }, "reset")?;
+            self.needs_reset = false;
+        }
+        let started = Instant::now();
+        let mut frame = self.offer(slot);
+        let mut out = Videodec2Output::new();
+        // SAFETY: the input slot is writable for its length and holds no unit the decoder still
+        // reads: there is one more than the pictures it works on. The structs are locals the
+        // calls borrow, and the frame slot is this session's.
+        let rc = unsafe {
+            std::ptr::copy_nonoverlapping(au.as_ptr(), at.addr.cast::<u8>(), au.len());
+            let mut input = Videodec2Input::new();
+            input.au = at.addr;
+            input.au_size = au.len() as u64;
+            input.dts = u64::MAX;
+            let mut rc = sceVideodec2Decode(self.decoder, &mut input, &mut frame, &mut out);
+            // Depth one: a picture Decode did not return comes from Flush into the same frame,
+            // for either codec (`src/moonlight_stream.cpp:2035-2041`).
+            if rc == 0 && out.valid == 0 && self.depth == 1 {
+                out = Videodec2Output::new();
+                rc = sceVideodec2Flush(self.decoder, &mut frame, &mut out);
+            }
+            rc
+        };
+        self.settle("decode", rc, &out)?;
+        self.decode_us = micros(started);
+        Ok((out.valid != 0 && out.picture_count == 1).then_some(out))
+    }
+
+    /// Waits for the oldest picture still in the decoder. Once a flush has run, Videodec2 refuses
+    /// a decode until every picture is out, so the caller flushes until the decoder is empty.
+    pub fn flush(&mut self, slot: usize) -> Result<()> {
+        let mut frame = self.offer(slot);
+        let mut out = Videodec2Output::new();
+        // SAFETY: a live decoder handle, locals, and a frame slot of this session.
+        let rc = unsafe { sceVideodec2Flush(self.decoder, &mut frame, &mut out) };
+        self.settle("flush", rc, &out)?;
+        if out.valid == 0 {
+            self.needs_reset = true;
+            bail!("flush brought no picture");
+        }
+        Ok(())
+    }
+
+    fn offer(&self, slot: usize) -> Videodec2Frame {
+        let mut frame = Videodec2Frame::new();
+        frame.buffer = self.frames[slot].addr;
+        frame.buffer_size = self.frames[slot].len as u64;
+        frame
+    }
+
+    fn settle(&mut self, what: &str, rc: i32, out: &Videodec2Output) -> Result<()> {
+        if rc != 0 || out.error != 0 {
+            self.needs_reset = true;
+            bail!("{what}: {} (error flag {})", pf_ps5_sys::sce_error(rc), out.error);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // SAFETY: the decoder is deleted before its queue and memory, which drop after this.
+        unsafe {
+            sceVideodec2DeleteDecoder(self.decoder);
+        }
+    }
+}
+
 struct Decoder {
     dev: Arc<GpuDevice>,
-    decoder: *mut c_void,
-    queue: *mut c_void,
     ten_bit: bool,
     /// The visible picture.
     width: u32,
     height: u32,
-    input: Direct,
-    frames: Vec<FrameSlot>,
+    /// One per frame slot of `session`, and dropped before it.
+    uploads: Vec<SlotBuffer>,
+    session: Session,
     next_frame: usize,
     planes: Vec<Arc<PlaneSet>>,
     pool: vk::CommandPool,
     copies: [PlaneCopy; COPIES],
     next_copy: usize,
-    /// The Videodec2 calls' time for the last picture, microseconds.
-    decode_us: u32,
     timing: Timing,
-    _compute: Direct,
-    _gpu: Option<Direct>,
-    _cpu_gpu: Option<Direct>,
-    _cpu: Option<Flexible>,
     color: ColorDesc,
-    needs_reset: bool,
 }
 
 // SAFETY: the decoder handle and mappings are used only under the sink's mutex.
@@ -253,6 +511,7 @@ impl Timing {
         }
     }
 
+    /// `None` as `copy_us` is a unit that brought no picture.
     fn note(&mut self, decode_us: u32, copy_us: Option<u32>) {
         self.decode_us += u64::from(decode_us);
         self.decode_max_us = self.decode_max_us.max(decode_us);
@@ -366,91 +625,21 @@ fn dpb_frames(codec_type: u32, width: u32, coded_height: u32) -> i32 {
 impl Decoder {
     fn new(dev: Arc<GpuDevice>, spec: &StreamSpec) -> Result<Self> {
         let ten_bit = spec.bit_depth >= 10;
-        let (codec_type, profile, level) = config_for(spec.codec, ten_bit, spec.width, spec.height, spec.refresh_hz)?;
-        // HEVC codes 32-row blocks: at 2160 rows a 2160-high decoder refused every picture
-        // (0x811d0302), and console titles size it 2176 (H.264's 16-row macroblocks fit 2160).
-        let align = if codec_type == CODEC_HEVC { 32 } else { 16 };
-        let coded_height = spec.height.div_ceil(align) * align;
-        // SAFETY: every out-parameter is a local. Memory handed to the queue and the decoder is
-        // owned by the returned `Decoder`, which deletes both first; on an early return the two
-        // `Undo` guards, declared after that memory, give them back before it drops.
-        unsafe {
-            let mut cm = Videodec2ComputeMemory::new();
-            check(sceVideodec2QueryComputeMemoryInfo(&mut cm), "query compute memory")?;
-            let compute = Direct::new(cm.cpu_gpu_size as usize, PROT_CPU_GPU_RW)?;
-            cm.cpu_gpu = compute.addr;
-            cm.cpu_gpu_size = compute.len as u64;
-            let mut queue = std::ptr::null_mut();
-            check(
-                sceVideodec2AllocateComputeQueue(&Videodec2ComputeConfig::new(), &cm, &mut queue),
-                "allocate compute queue",
-            )?;
-            let release_queue = Undo(Some(move || {
-                let _ = sceVideodec2ReleaseComputeQueue(queue);
-            }));
-            let mut cfg = Videodec2DecoderConfig::new();
-            cfg.resource_type = RESOURCE_COMPUTE;
-            cfg.codec_type = codec_type;
-            cfg.profile = profile;
-            cfg.max_level = level;
-            cfg.max_width = spec.width as i32;
-            cfg.max_height = coded_height as i32;
-            cfg.max_dpb_frames = dpb_frames(codec_type, spec.width, coded_height);
-            cfg.pipeline_depth = 1;
-            cfg.compute_queue = queue as u64;
-            cfg.cpu_affinity = DEFAULT_AFFINITY;
-            cfg.cpu_priority = DEFAULT_PRIORITY;
-            cfg.optimize_progressive = 1;
-            let mut mem = Videodec2DecoderMemory::new();
-            check(
-                sceVideodec2QueryDecoderMemoryInfo(&cfg, &mut mem),
-                "query decoder memory",
-            )?;
-            let cpu = if mem.cpu_size > 0 {
-                let len = page_align(mem.cpu_size as usize);
-                let mut addr = std::ptr::null_mut();
-                check(
-                    sceKernelMapNamedFlexibleMemory(&mut addr, len, PROT_CPU_RW, 0, c"pf-vd2-cpu".as_ptr()),
-                    "map decoder workspace",
-                )?;
-                mem.cpu = addr;
-                mem.cpu_size = len as u64;
-                Some(Flexible { addr, len })
-            } else {
-                None
-            };
-            let gpu = (mem.gpu_size > 0)
-                .then(|| Direct::new(mem.gpu_size as usize, PROT_CPU_W_GPU_RW))
-                .transpose()?;
-            if let Some(g) = &gpu {
-                mem.gpu = g.addr;
-                mem.gpu_size = g.len as u64;
-            }
-            let cpu_gpu = (mem.cpu_gpu_size > 0)
-                .then(|| Direct::new(mem.cpu_gpu_size as usize, PROT_CPU_GPU_RW))
-                .transpose()?;
-            if let Some(g) = &cpu_gpu {
-                mem.cpu_gpu = g.addr;
-                mem.cpu_gpu_size = g.len as u64;
-            }
-            let mut decoder = std::ptr::null_mut();
-            check(sceVideodec2CreateDecoder(&cfg, &mem, &mut decoder), "create decoder")?;
-            let delete_decoder = Undo(Some(move || {
-                let _ = sceVideodec2DeleteDecoder(decoder);
-            }));
-            let frame_len = page_align(mem.max_frame_size as usize);
-            let input = Direct::new(INPUT_SLOT_BYTES, PROT_CPU_W_GPU_RW)?;
-            let mut frames = Vec::with_capacity(FRAME_SLOTS);
-            for _ in 0..FRAME_SLOTS {
-                let slot = Direct::new(frame_len, PROT_CPU_W_GPU_RW)?;
-                let upload = upload_for(&dev, &slot)?;
-                frames.push(FrameSlot {
+        let setup = Setup::new(spec.codec, ten_bit, spec.width, spec.height, spec.refresh_hz)?;
+        let session = Session::open(&setup, FRAME_SLOTS)?;
+        let uploads = session
+            .frames
+            .iter()
+            .map(|slot| {
+                Ok(SlotBuffer {
                     dev: dev.clone(),
-                    mem: slot,
-                    upload,
-                });
-            }
-            check(sceVideodec2Reset(decoder), "reset")?;
+                    upload: upload_for(&dev, slot)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // SAFETY: every object is created on `dev` and owned by the returned `Decoder`; on an
+        // early return the guard destroys the pool.
+        unsafe {
             let pool = dev.device.create_command_pool(
                 &vk::CommandPoolCreateInfo::default()
                     .queue_family_index(dev.qf)
@@ -483,63 +672,46 @@ impl Decoder {
             let copies: [PlaneCopy; COPIES] = copies
                 .try_into()
                 .map_err(|_| anyhow!("allocated the wrong number of copy command buffers"))?;
-            let imported = frames.iter().all(|f| matches!(f.upload, Upload::Imported { .. }));
+            let imported = uploads.iter().all(|u| matches!(u.upload, Upload::Imported { .. }));
             tracing::info!(
-                "videodec2: {}x{} (coded {}) codec {codec_type:#x} profile {profile} level {level}, dpb {}, frame slot {frame_len} bytes, {}",
+                "videodec2: {}x{} (coded {}) codec {:#x} profile {} level {}, dpb {}, workers {:#x}, frame slot {} bytes, {}",
                 spec.width,
                 spec.height,
-                coded_height,
-                cfg.max_dpb_frames,
+                setup.coded_height,
+                setup.codec_type,
+                setup.profile,
+                setup.level,
+                dpb_frames(setup.codec_type, setup.width, setup.coded_height),
+                setup.workers,
+                session.frames[0].len,
                 if imported { "imported (step 2)" } else { "staged (step 3)" }
             );
             destroy_pool.keep();
-            delete_decoder.keep();
-            release_queue.keep();
             Ok(Self {
                 dev,
-                decoder,
-                queue,
                 ten_bit,
                 width: spec.width,
                 height: spec.height,
-                input,
-                frames,
+                uploads,
+                session,
                 next_frame: 0,
                 planes: Vec::new(),
                 pool,
                 copies,
                 next_copy: 0,
-                decode_us: 0,
                 timing: Timing::new(),
-                _compute: compute,
-                _gpu: gpu,
-                _cpu_gpu: cpu_gpu,
-                _cpu: cpu,
                 color: ColorDesc {
                     primaries: spec.color.primaries,
                     transfer: spec.color.transfer,
                     matrix: spec.color.matrix,
                     full_range: spec.color.full_range != 0,
                 },
-                needs_reset: false,
             })
         }
     }
 
     /// Decodes one access unit; `Some` is a picture ready on the GPU.
     fn decode(&mut self, au: &[u8]) -> Result<Option<(Arc<PlaneSet>, u32)>> {
-        if au.len() > self.input.len {
-            bail!(
-                "access unit of {} bytes exceeds the {}-byte input slot",
-                au.len(),
-                self.input.len
-            );
-        }
-        if self.needs_reset {
-            // SAFETY: a live decoder handle.
-            check(unsafe { sceVideodec2Reset(self.decoder) }, "reset")?;
-            self.needs_reset = false;
-        }
         let slot = self.next_frame;
         self.next_frame = (self.next_frame + 1) % FRAME_SLOTS;
         for i in 0..COPIES {
@@ -547,45 +719,21 @@ impl Decoder {
                 self.wait_copy(i)?;
             }
         }
-        let started = Instant::now();
-        // SAFETY: the input slot is writable for its length and not read by the decoder between
-        // calls; every struct is a local the calls borrow.
-        let out = unsafe {
-            std::ptr::copy_nonoverlapping(au.as_ptr(), self.input.addr.cast::<u8>(), au.len());
-            let mut input = Videodec2Input::new();
-            input.au = self.input.addr;
-            input.au_size = au.len() as u64;
-            input.dts = u64::MAX;
-            let mut frame = Videodec2Frame::new();
-            frame.buffer = self.frames[slot].mem.addr;
-            frame.buffer_size = self.frames[slot].mem.len as u64;
-            let mut out = Videodec2Output::new();
-            let mut rc = sceVideodec2Decode(self.decoder, &mut input, &mut frame, &mut out);
-            // Depth one: a picture Decode did not return comes from Flush into the same frame,
-            // for either codec (`src/moonlight_stream.cpp:2035-2041`).
-            if rc == 0 && out.valid == 0 {
-                out = Videodec2Output::new();
-                rc = sceVideodec2Flush(self.decoder, &mut frame, &mut out);
-            }
-            if rc != 0 || out.error != 0 {
-                self.needs_reset = true;
-                bail!("decode: {} (error flag {})", pf_ps5_sys::sce_error(rc), out.error);
-            }
-            out
-        };
-        self.decode_us = micros(started);
-        if out.valid == 0 || out.picture_count != 1 {
-            self.timing.note(self.decode_us, None);
+        let out = self.session.decode(au, slot)?;
+        let decode_us = self.session.decode_us;
+        let Some(out) = out else {
+            self.timing.note(decode_us, None);
             return Ok(None);
-        }
+        };
         let index = self
+            .session
             .frames
             .iter()
-            .position(|f| f.mem.addr == out.buffer)
+            .position(|f| f.addr == out.buffer)
             .ok_or_else(|| anyhow!("decoder wrote outside the frame pool"))?;
         let copying = Instant::now();
         let planes = self.copy(index, &out)?;
-        self.timing.note(self.decode_us, Some(micros(copying)));
+        self.timing.note(decode_us, Some(micros(copying)));
         Ok(planes.map(|planes| (planes, out.height)))
     }
 
@@ -670,7 +818,7 @@ impl Decoder {
         let y_bytes = pitch_bytes * coded_h as usize;
         let uv_bytes = pitch_bytes * (coded_h as usize).div_ceil(2);
         // Both copies below read `y_bytes + uv_bytes` from the slot.
-        let slot_len = self.frames[index].mem.len;
+        let slot_len = self.session.frames[index].len;
         if y_bytes + uv_bytes > slot_len {
             bail!(
                 "picture of {} bytes exceeds the {slot_len}-byte frame slot",
@@ -681,13 +829,17 @@ impl Decoder {
             tracing::warn!("videodec2: every plane set is still on screen — skipping this picture");
             return Ok(None);
         };
-        let buffer = match &self.frames[index].upload {
+        let buffer = match &self.uploads[index].upload {
             Upload::Imported { buffer, .. } => *buffer,
             Upload::Staged { buffer, ptr, .. } => {
                 // SAFETY: the staging buffer maps the slot's length and the copy stays inside it
                 // (checked above); the decoder finished writing the slot before Decode returned.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(self.frames[index].mem.addr.cast::<u8>(), *ptr, y_bytes + uv_bytes);
+                    std::ptr::copy_nonoverlapping(
+                        self.session.frames[index].addr.cast::<u8>(),
+                        *ptr,
+                        y_bytes + uv_bytes,
+                    );
                 }
                 *buffer
             }
@@ -872,11 +1024,8 @@ impl Drop for Decoder {
             // SAFETY: idling the shared device before the slots and buffers go.
             let _ = unsafe { dev.device.device_wait_idle() };
         }
-        // SAFETY: the decoder is deleted before the memory it was given, which drops with the
-        // fields after this; the Vulkan objects are this decoder's and idle.
+        // SAFETY: the Vulkan objects are this decoder's and idle.
         unsafe {
-            sceVideodec2DeleteDecoder(self.decoder);
-            sceVideodec2ReleaseComputeQueue(self.queue);
             for c in &self.copies {
                 dev.device.destroy_fence(c.fence, None);
             }
@@ -951,6 +1100,7 @@ impl VideoSink for Vd2Sink {
             self.decoder
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .session
                 .decode_us,
         )
     }

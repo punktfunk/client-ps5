@@ -14,4 +14,4 @@ pub mod triggers;
 mod console;
 
 #[cfg(target_vendor = "sie")]
-pub use console::{platform, probe_parts};
+pub use console::{platform, probe_parts, videodec2_loaded, Session, Setup};
