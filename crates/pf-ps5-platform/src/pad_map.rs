@@ -91,6 +91,20 @@ pub fn motor(level: u16) -> u8 {
     (level >> 8) as u8
 }
 
+/// The PS4's scePad refuses a light-bar colour with every channel under this.
+const LIGHT_FLOOR: u8 = 13;
+
+/// The colour to fall back to when scePad refuses one: scaled up until its largest channel meets
+/// it, which keeps the hue. Black has none and becomes the floor in blue, the dimmest light.
+pub fn light(rgb: [u8; 3]) -> [u8; 3] {
+    let max = rgb.into_iter().max().unwrap_or(0);
+    match max {
+        0 => [0, 0, LIGHT_FLOOR],
+        m if m >= LIGHT_FLOOR => rgb,
+        m => rgb.map(|c| ((u16::from(c) * u16::from(LIGHT_FLOOR) + u16::from(m) / 2) / u16::from(m)) as u8),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +200,14 @@ mod tests {
             None,
             "a sensor that is off sends nothing"
         );
+    }
+
+    #[test]
+    fn a_dim_light_is_raised_to_the_floor() {
+        assert_eq!(light([0, 0, 0]), [0, 0, 13]);
+        assert_eq!(light([12, 6, 0]), [13, 7, 0]);
+        assert_eq!(light([1, 1, 1]), [13, 13, 13]);
+        assert_eq!(light([13, 0, 0]), [13, 0, 0]);
+        assert_eq!(light([200, 4, 4]), [200, 4, 4]);
     }
 }

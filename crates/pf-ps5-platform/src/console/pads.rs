@@ -143,13 +143,24 @@ impl Pads for Ps5Pads {
                     open.note(slot, Call::Rumble, scePadSetVibration(handle, &p));
                 }
                 PadFeedback::Light { r, g, b } => {
-                    let p = ScePadLightBarParam {
-                        r: *r,
-                        g: *g,
-                        b: *b,
-                        reserved: 255,
+                    // The game's colour first: only a colour scePad refuses is raised.
+                    let set = |[r, g, b]: [u8; 3]| {
+                        let p = ScePadLightBarParam { r, g, b, reserved: 255 };
+                        scePadSetLightBar(handle, &p)
                     };
-                    open.note(slot, Call::LightBar, scePadSetLightBar(handle, &p));
+                    let asked = [*r, *g, *b];
+                    let mut rc = set(asked);
+                    let raised = crate::pad_map::light(asked);
+                    if rc < 0 && raised != asked {
+                        // Once a process: the line that proves the floor on this console.
+                        static FIRST: std::sync::Once = std::sync::Once::new();
+                        FIRST.call_once(|| {
+                            let code = pf_ps5_sys::sce_error(rc);
+                            tracing::info!("pad: light bar {asked:?} refused: {code}, sent {raised:?}");
+                        });
+                        rc = set(raised);
+                    }
+                    open.note(slot, Call::LightBar, rc);
                 }
                 PadFeedback::Trigger { which, effect } => {
                     if let Some(p) = crate::triggers::param(*which, effect) {
