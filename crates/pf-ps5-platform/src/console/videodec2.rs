@@ -490,7 +490,7 @@ struct PlaneCopy {
 
 /// Where the lane's time went over one [`TIMING_WINDOW`]: the Videodec2 calls (what
 /// `ProsperoLight` times, `src/moonlight_stream.cpp:1989-2001,2040-2045`) and the plane copy's
-/// submit, which includes waiting out the presenter's turn and an earlier copy.
+/// submit, which includes waiting for the presenter's submit and an earlier copy.
 struct Timing {
     since: Instant,
     pictures: u32,
@@ -966,7 +966,6 @@ impl Decoder {
             }
             dev.device.end_command_buffer(cmd)?;
             let cmds = [cmd];
-            dev.vkd.queue_lock.yield_to_present();
             {
                 let _q = dev.vkd.queue_lock.guard();
                 dev.device
@@ -1139,7 +1138,7 @@ impl VideoSink for Vd2Sink {
         Some(self)
     }
 
-    /// The Videodec2 calls alone. The plane copy and the presenter's turn are this lane's
+    /// The Videodec2 calls alone. The plane copy and the wait for the presenter are this lane's
     /// cost, not the decoder's, and charging them parked the bitrate controller at a fraction
     /// of what the decoder sustains.
     fn decode_us(&self) -> Option<u32> {

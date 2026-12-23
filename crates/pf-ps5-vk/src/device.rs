@@ -235,6 +235,8 @@ impl GpuDevice {
             d3d11_fence: false,
             adapter_luid: None,
             queue_lock: std::sync::Arc::new(QueueLock::new()),
+            // Never taken: decode shares the graphics queue here, under `queue_lock`.
+            decode_queue_lock: std::sync::Arc::new(QueueLock::new()),
         };
         Ok(Self {
             entry,

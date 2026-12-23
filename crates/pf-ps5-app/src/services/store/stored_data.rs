@@ -1,8 +1,9 @@
 //! The files a player's console holds: `settings.json` and the four identity PEMs.
 //!
-//! `fixtures/settings.json` is what a v0.2.0 title wrote. `fixtures/test-keys-never-real/` holds
-//! keys made once for these tests; no device ever used them. The process has one app folder,
-//! installed here, so each test takes the folder alone.
+//! `fixtures/settings.json` is what a v0.2.0 title wrote, less the retired `forward_pad` and with
+//! the later `ui_scale_pct`. `fixtures/test-keys-never-real/` holds keys made once for these tests;
+//! no device ever used them. The process has one app folder, installed here, so each test takes the
+//! folder alone.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -217,7 +218,7 @@ fn stamped(fixture: &str) -> String {
     stamped
 }
 
-/// The writer's bytes are the file a v0.2.0 title left on the console, key for key.
+/// The writer's bytes are the fixture's, key for key.
 #[test]
 fn a_saved_document_keeps_its_bytes() {
     let folder = folder();
