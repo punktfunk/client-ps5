@@ -107,8 +107,9 @@ its highest refresh rate, and whether the console is on a cable or Wi-Fi.
 
 ## Round 4: bitrate, VRR, triggers, pointer
 
-Five short tests. Each stands alone: run the ones your setup allows. With every report, name
-the host's graphics card and say whether the console is on a cable or Wi-Fi.
+Five short tests. Each stands alone: run the ones your setup allows. Tests B to E need the
+host paired first (Round 3, steps 1 to 3). With every report, name the host's version and
+graphics card, and say whether the console is on a cable or Wi-Fi.
 
 ### A. Decoder benchmark (no host needed, 3 minutes)
 
@@ -129,7 +130,8 @@ Send the `vd2-bench:` lines it prints. `task probe-host` turns the full probe ba
 
 1. In **Punktfunk**, open **Settings**, set **Video codec** to HEVC and **Bitrate** to
    150 Mbit/s, then choose **Quit**.
-2. Run a 60 second stream on a busy game scene and fetch it:
+2. Run a 60 second stream on a busy game scene and fetch it, with your host's address in
+   place of `192.168.1.20`:
 
    ```sh
    TELEMETRY_LEVEL=debug task deploy
@@ -159,6 +161,9 @@ triggers.
 2. Each trigger effect should change or clear, with nothing left on the trigger afterwards. The
    light bar should follow the game.
 3. Send `live.log`, the game's name, and what felt wrong and when.
+
+Host 0.49.0 can lose a trigger effect while a game animates the light bar. The next host build
+fixes that.
 
 ### E. Touchpad pointer
 
