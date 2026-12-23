@@ -105,9 +105,9 @@ its highest refresh rate, and whether the console is on a cable or Wi-Fi.
 
 5. Run `task fetch-bundle` and send the line and the folder.
 
-## Round 4: bitrate, VRR, triggers
+## Round 4: bitrate, VRR, triggers, pointer
 
-Four short tests. Each stands alone: run the ones your setup allows. With every report, name
+Five short tests. Each stands alone: run the ones your setup allows. With every report, name
 the host's graphics card and say whether the console is on a cable or Wi-Fi.
 
 ### A. Decoder benchmark (no host needed, 3 minutes)
@@ -159,6 +159,14 @@ triggers.
 2. Each trigger effect should change or clear, with nothing left on the trigger afterwards. The
    light bar should follow the game.
 3. Send `live.log`, the game's name, and what felt wrong and when.
+
+### E. Touchpad pointer
+
+1. Stream the host's desktop. Open Quick actions, choose **Controller mouse**, then **Touchpad**.
+2. Move one finger slowly onto a small target, such as a window's close button. Then swipe fast
+   across the pad.
+3. Say whether a slow finger points finely enough, whether a fast swipe still crosses the
+   screen, and what felt too slow or too fast.
 
 ## Playing
 
