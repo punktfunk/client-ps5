@@ -34,6 +34,13 @@ pub fn interleave(src: &[f32], channels: usize, dst: &mut [i16], width: usize) {
     }
 }
 
+/// Stereo `src` as one S16 channel, the mean of each pair: a pad has one speaker.
+pub fn mono(src: &[f32], dst: &mut [i16]) {
+    for (pair, out) in src.chunks_exact(2).zip(dst) {
+        *out = ((pair[0] + pair[1]) / 2.0 * 32767.0) as i16;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +65,13 @@ mod tests {
     #[test]
     fn five_one_plays_on_the_surround_pair_and_leaves_the_last_silent() {
         assert_eq!(played(6), [1, 2, 3, 4, 5, 6, 0, 0]);
+    }
+
+    #[test]
+    fn a_speaker_plays_the_mean_of_both_sides() {
+        let mut dst = [-1; 3];
+        mono(&[0.5, 0.5, 1.0, 0.0, 2.0, 2.0], &mut dst);
+        assert_eq!(dst, [16383, 16383, i16::MAX]);
     }
 
     #[test]

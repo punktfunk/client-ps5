@@ -386,6 +386,12 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   DUALSENSE_WAVEFORM, which record the port opening in a registered title and both sides felt
   by hand; duaLib for the modes). The host's haptics lane is 5 ms Opus per pad, decoded by
   core's `pad_mix`. Probe `haptics` plays each coil in turn.
+- **Pad speaker:** an `AudioOut` port of type 4 opened for the pad's user, S16 mono (format 0),
+  48 kHz, 256 frames, beside the coils' port. ProsperoLight ships that call and OGBox records a
+  voice heard from it; neither sets a level. `sceAudioOutGetPortState` fills 32 bytes: where the
+  port plays (4 a pad's speaker, 1 the main output, which shadPS4 `audioout.cpp` mixes it into
+  when no pad takes it) and the speaker's volume of 127. Only a menu cue plays there: the
+  stream asks the host for no speaker lane. This title has not run with it.
 - **Names:** `sceNetPoolCreate`, `sceNetResolverCreate` and `sceNetResolverStartNtoa(rid, name,
   &addr, 0, 0, 0)` are the PS4's resolver; whether std's lookup answers in a title is not
   known. Probe `names` asks both.

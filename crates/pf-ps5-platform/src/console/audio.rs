@@ -1,6 +1,6 @@
 //! `AudioOut`: a MAIN port at 48 kHz, S16 (the format console titles have proven), one 256-frame
 //! grain per blocking write. Stereo plays on the stereo port, 5.1 and 7.1 on the eight-channel
-//! one (`audio_map`).
+//! one (`audio_map`). A pad has two ports of its own, its coils' and its speaker's.
 
 use anyhow::{bail, Result};
 use pf_console_app::platform::{AudioOut, AudioPort};
@@ -18,6 +18,19 @@ impl Ps5Audio {
         }
         Ok(Self)
     }
+}
+
+/// The user in `slot`, for whom that pad's ports are opened: the pads take their slots in the
+/// login list's order (`pads::Ps5Pads::rescan`).
+fn user_in(slot: u8) -> Result<i32> {
+    let mut list = SceUserServiceLoginUserIdList::default();
+    // SAFETY: `list` is a live 16-byte out-parameter.
+    let rc = unsafe { sceUserServiceGetLoginUserIdList(&mut list) };
+    let user = list.user_id.get(usize::from(slot)).copied().unwrap_or(USER_ID_INVALID);
+    if rc != 0 || user == USER_ID_INVALID {
+        bail!("no signed-in user in slot {slot}");
+    }
+    Ok(user)
 }
 
 impl AudioOut for Ps5Audio {
@@ -45,16 +58,9 @@ impl AudioOut for Ps5Audio {
         true
     }
 
-    /// The vibration port of the user in `slot`: the pads take their slots in the login list's
-    /// order (`pads::Ps5Pads::rescan`), and the port is opened for the user, not the pad.
+    /// The vibration port of the user in `slot`.
     fn open_haptics(&self, slot: u8) -> Result<Box<dyn AudioPort>> {
-        let mut list = SceUserServiceLoginUserIdList::default();
-        // SAFETY: `list` is a live 16-byte out-parameter.
-        let rc = unsafe { sceUserServiceGetLoginUserIdList(&mut list) };
-        let user = list.user_id.get(usize::from(slot)).copied().unwrap_or(USER_ID_INVALID);
-        if rc != 0 || user == USER_ID_INVALID {
-            bail!("no signed-in user in slot {slot}");
-        }
+        let user = user_in(slot)?;
         // SAFETY: plain integer arguments.
         let handle = unsafe { sceAudioOutOpen(user, PORT_VIBRATION, 0, GRAIN_FRAMES, 48_000, FORMAT_S16_STEREO) };
         if handle < 1 {
@@ -66,6 +72,37 @@ impl AudioOut for Ps5Audio {
             channels: 2,
             width: 2,
             pcm: vec![0; GRAIN_FRAMES as usize * 2],
+        }))
+    }
+
+    fn speaker(&self) -> bool {
+        true
+    }
+
+    /// The pad speaker port of the user in `slot`. An open port can still be silent, so the log
+    /// says where it plays and how loud.
+    fn open_speaker(&self, slot: u8) -> Result<Box<dyn AudioPort>> {
+        let user = user_in(slot)?;
+        // SAFETY: plain integer arguments.
+        let handle = unsafe { sceAudioOutOpen(user, PORT_PAD_SPEAKER, 0, GRAIN_FRAMES, 48_000, FORMAT_S16_MONO) };
+        if handle < 1 {
+            bail!("sceAudioOutOpen: {}", pf_ps5_sys::sce_error(handle));
+        }
+        let mut state = SceAudioOutPortState::default();
+        // SAFETY: `state` is a live 32-byte out-parameter.
+        let rc = unsafe { sceAudioOutGetPortState(handle, &mut state) };
+        tracing::info!(
+            "pad speaker: port {handle} for user {user:#x}, mono S16 @ 48000 Hz, grain {GRAIN_FRAMES}, \
+             plays on {:#x} at volume {} of 127 (state {})",
+            state.output,
+            state.volume,
+            pf_ps5_sys::sce_error(rc),
+        );
+        Ok(Box::new(Port {
+            handle,
+            channels: 2,
+            width: 1,
+            pcm: vec![0; GRAIN_FRAMES as usize],
         }))
     }
 }
@@ -88,7 +125,10 @@ impl AudioPort for Port {
         if pcm.len() != want {
             bail!("grain of {} samples, port takes {want}", pcm.len());
         }
-        crate::audio_map::interleave(pcm, self.channels, &mut self.pcm, self.width);
+        match self.width {
+            1 => crate::audio_map::mono(pcm, &mut self.pcm),
+            width => crate::audio_map::interleave(pcm, self.channels, &mut self.pcm, width),
+        }
         // SAFETY: `pcm` holds exactly one grain at the opened width and outlives the call.
         let rc = unsafe { sceAudioOutOutput(self.handle, self.pcm.as_ptr().cast()) };
         if rc < 0 {
