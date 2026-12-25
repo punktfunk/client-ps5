@@ -26,6 +26,8 @@ struct Open {
     handle: i32,
     /// Indexed by [`Call`]: 0, or the code scePad last refused with.
     answers: [i32; CALL_NAMES.len()],
+    /// The button word scePad last reported, for the debug log.
+    buttons: u32,
 }
 
 impl Open {
@@ -106,6 +108,7 @@ impl Ps5Pads {
                         user: u,
                         handle,
                         answers: Default::default(),
+                        buttons: 0,
                     };
                     open.note(index, Call::VibrationMode, mode);
                     *slot = Some(open);
@@ -121,12 +124,17 @@ impl Pads for Ps5Pads {
             self.scanned = Some(Instant::now());
             self.rescan();
         }
-        for (i, open) in self.slots.iter().enumerate() {
+        for (i, open) in self.slots.iter_mut().enumerate() {
             let Some(open) = open else { continue };
             let mut data = ScePadData::default();
             // SAFETY: a live handle and a 120-byte out-parameter.
-            if unsafe { scePadReadState(open.handle, &mut data) } != 0 {
+            let rc = unsafe { scePadReadState(open.handle, &mut data) };
+            if rc != 0 {
+                tracing::debug!("pad: slot {i} read refused: {}", pf_ps5_sys::sce_error(rc));
                 continue;
+            }
+            if std::mem::replace(&mut open.buttons, data.buttons) != data.buttons {
+                tracing::debug!("pad: slot {i} buttons {:#010x}", data.buttons);
             }
             if let Some(sample) = crate::pad_map::sample(i as u8, &data) {
                 out.push(sample);
