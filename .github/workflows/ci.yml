@@ -67,6 +67,17 @@ jobs:
         run: docker exec ps5 task cross-lint
       - name: Package
         run: docker exec ps5 task package
+      # The probe's title carries the benchmark clips, and git does not.
+      - uses: actions/cache@v4
+        id: clips
+        with:
+          path: assets/vd2-bench
+          key: vd2-bench-${{ hashFiles('scripts/vd2-bench-clips.sh') }}
+      - name: Clips for the probe's benchmark
+        if: steps.clips.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y cmake ffmpeg ninja-build
+          scripts/vd2-bench-clips.sh
       - name: Package the probe
         run: docker exec ps5 task package-probe
       - uses: actions/upload-artifact@v4

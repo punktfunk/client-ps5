@@ -82,6 +82,9 @@ tasks:
   package-probe:
     desc: The probe as its own title (TITLE_ID_PROBE, default PPSA99725)
     env: { PKG_VERSION: '{{.PKG_VERSION}}' }
+    preconditions:
+      - sh: cd assets/vd2-bench && test -f slices-8.h265 && test -f slices-16.h265 && test -f slices-32.h265
+        msg: 'The benchmark clips are missing: run scripts/vd2-bench-clips.sh first.'
     cmds:
       - bash scripts/cargo-ps5.sh build --probe
       - bash scripts/link-title.sh target/x86_64-sie-ps5/release/libpf_ps5_title.a {{.PROBE_ID}} "Punktfunk Probe"
