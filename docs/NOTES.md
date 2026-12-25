@@ -351,8 +351,8 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   measurement; probe `vd2-bench` takes one per slices (8, 16, 32), workers (`0x3f`, `0xff`,
   `0x3ff`) and depth (1, 3). Its clips are cut without WPP, which would let the decoder work
   in parallel whatever the slices. The stream asks for 8 slices at every size (the trait
-  names no mode) and workers `0xff`, falling back to `0x3f`; the title's threads stay on
-  `0x1fc0`, so `0xc0` is shared. A stream logs `cost X ms + Y us/KB, N slices, workers 0x…`,
+  names no mode) and workers `0x3f`; the title's threads stay on `0x1fc0`, so no CPU is
+  shared unless `DECODER_WORKERS` adds one. A stream logs `cost X ms + Y us/KB, N slices, workers 0x…`,
   N counted in the stream. Only an NVENC host cuts the slices asked for: every other encoder
   sends one. A host that cuts fewer than asked holds each frame for the missing ones, which
   is why the ask stays at eight.

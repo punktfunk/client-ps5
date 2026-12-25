@@ -133,11 +133,10 @@ fn launch_override<T>(key: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
     value
 }
 
-/// Narrows this thread, and so every thread it starts from here on, off three of the cores
-/// Videodec2's workers run on: sharing all of them makes every picture slower. The workers' mask
-/// is wider ([`decode_cost::WORKERS`]), and that core is shared, because a `PyroWave` session has
-/// no workers and needs it, and a session's threads start before its codec is known. Runs before
-/// logging exists, so it reports to the kernel log.
+/// Narrows this thread, and so every thread it starts from here on, off the three cores
+/// Videodec2's workers run on ([`decode_cost::WORKERS`]): a CPU both use makes every picture
+/// slower. A test run that widens the workers with `decoder_workers` shares the CPUs it adds. Runs
+/// before logging exists, so it reports to the kernel log.
 fn keep_off_decoder_cpus() {
     use pf_ps5_sys::kernel::{set_thread_affinity, thread_affinity};
     use std::io::Write as _;

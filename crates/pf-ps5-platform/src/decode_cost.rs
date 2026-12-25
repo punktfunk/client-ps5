@@ -12,9 +12,9 @@ use std::fmt;
 /// picture size; more needs a host that says how many it cuts.
 pub const SLICES: u8 = 8;
 
-/// The CPUs Videodec2's workers run on: four physical cores, SMT siblings being adjacent. The
-/// title's threads stay off the first three and share the fourth, so `0x1f00` is theirs alone.
-pub const WORKERS: u64 = 0xff;
+/// The CPUs Videodec2's workers run on: three physical cores, SMT siblings being adjacent. The
+/// title's threads run on the other CPUs, `0x1fc0`: a CPU both use makes every picture slower.
+pub const WORKERS: u64 = 0x3f;
 
 /// The CPUs a title may run on.
 const TITLE_CPUS: u64 = 0x1fff;
