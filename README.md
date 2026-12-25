@@ -120,7 +120,7 @@ CI builds both titles on every push to `main` and keeps them as the `title` arti
 | `crates/pf-ps5-probe` | The probe's checks |
 | `crates/pf-ps5-title` | The console's entry point |
 | `scripts/` | Toolchain, cross build, link, and the deploy and test-run tools |
-| `packaging/` | `param.json` and the icon |
+| `packaging/` | `param.json`, the icon and the home-screen picture |
 
 Read [`AGENTS.md`](AGENTS.md) before changing code: layering, commands and invariants.
 
