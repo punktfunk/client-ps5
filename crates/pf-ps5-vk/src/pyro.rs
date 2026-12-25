@@ -120,7 +120,7 @@ impl VideoSink for PyroSink {
             decoded_at: Instant::now(),
             pts_ns: flags.host_pts_ns,
             decoded_ns: u64::try_from(punktfunk_core::client::now_realtime_ns()).unwrap_or(0),
-            turn: Some(frame.turn),
+            turn: Some((frame.present, frame.turn)),
             hud: Some(self.hud.clone()),
             video_e2e: self.video_e2e.clone(),
             hold: Box::new(frame.hold),
