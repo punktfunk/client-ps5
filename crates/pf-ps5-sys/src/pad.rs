@@ -139,19 +139,8 @@ extern "C" {
     pub fn scePadSetLightBar(handle: i32, param: *const ScePadLightBarParam) -> i32;
     pub fn scePadResetLightBar(handle: i32) -> i32;
     pub fn scePadSetTriggerEffect(handle: i32, param: *const ScePadTriggerEffectParam) -> i32;
-}
-
-/// Turns a pad's motion sensor on (the PS4's `scePadSetMotionSensorState(handle, true)`), so
-/// its state carries acceleration and angular velocity. Looked up by name: the SDK's stub may
-/// lack it, and a firmware without it answers with a code. Returns the call's own answer.
-#[cfg(target_vendor = "sie")]
-pub fn motion_sensor_on(handle: i32) -> Result<i32, i32> {
-    use crate::kernel::{export, module};
-    let set = export(module("libScePad.sprx")?, c"scePadSetMotionSensorState")?;
-    // SAFETY: the module's export under its own name: a handle and a flag.
-    let set = unsafe { core::mem::transmute::<*mut c_void, unsafe extern "C" fn(i32, bool) -> i32>(set) };
-    // SAFETY: a handle the caller opened.
-    Ok(unsafe { set(handle, true) })
+    /// On, the state carries acceleration and angular velocity.
+    pub fn scePadSetMotionSensorState(handle: i32, on: bool) -> i32;
 }
 
 /// A 160 Hz tone on the first signed-in user's pad: its left coil, then its right, through the

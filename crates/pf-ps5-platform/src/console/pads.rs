@@ -92,9 +92,16 @@ impl Ps5Pads {
                         continue;
                     }
                     // SAFETY: a handle just opened.
-                    let mode = unsafe { scePadSetVibrationMode(handle, VIBRATION_MODE_RUMBLE) };
-                    let motion = motion_sensor_on(handle).map_or_else(pf_ps5_sys::sce_error, pf_ps5_sys::sce_error);
-                    tracing::info!("pad: user {u:#x} on handle {handle}, motion sensor {motion}");
+                    let (mode, motion) = unsafe {
+                        (
+                            scePadSetVibrationMode(handle, VIBRATION_MODE_RUMBLE),
+                            scePadSetMotionSensorState(handle, true),
+                        )
+                    };
+                    tracing::info!(
+                        "pad: user {u:#x} on handle {handle}, motion sensor {}",
+                        pf_ps5_sys::sce_error(motion)
+                    );
                     let mut open = Open {
                         user: u,
                         handle,
