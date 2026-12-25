@@ -442,8 +442,8 @@ impl Display for Presenter {
         };
         if self.stream.is_some() {
             if let Some(picture) = self.slot.take() {
-                if let Some(turn) = picture.turn {
-                    self.dev.vkd.queue_lock.begin_present_turn(turn);
+                if let Some((present, turn)) = &picture.turn {
+                    present.begin(*turn);
                 }
                 report.new_picture = true;
                 report.decode_to_present_us = u32::try_from(picture.decoded_at.elapsed().as_micros()).ok();
@@ -488,8 +488,8 @@ impl Display for Presenter {
             }
             self.output.present(self.dev.queue, index, signals[0])?;
         }
-        if let Some(turn) = self.current.as_ref().and_then(|p| p.turn) {
-            self.dev.vkd.queue_lock.end_present_turn(turn);
+        if let Some((present, turn)) = self.current.as_ref().and_then(|p| p.turn.as_ref()) {
+            present.end(*turn);
         }
         if !presents {
             // Nothing paces an offscreen target: hold the loop to the nominal refresh.
