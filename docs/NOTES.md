@@ -211,9 +211,12 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   which a submission waits for a vblank too. A refused flip pegs the output for the stream.
   The picture on screen goes out again after 19 ms, or at an even split of the stream's
   interval when pictures are more than 18 ms apart. `missed` then counts a picture that
-  waited more than 12.5 ms. Log: `variable refresh asked for`, `variable refresh off: <why>`,
-  and at the end `variable refresh over: … the display waited for N …`. That count is the
-  proof the display followed: an output held at 119.88 Hz never waits.
+  waited more than 12.5 ms. With VRR off in the console's settings the unpeg can succeed while
+  the output stays at 119.88 Hz (PL CONFIGURATION): 30 flips 10 to 18 ms after the one before,
+  none of which found the display waiting, peg it. Log: `variable refresh asked for`,
+  `variable refresh off: <why>`, and at the end `variable refresh over: … the display waited
+  for N …`. That count is the proof the display followed: an output held at 119.88 Hz never
+  waits.
 - **Videodec2:** HEVC needs the coded height in 32-row blocks (2176 for 2160); at 2160 every
   picture fails `0x811d0302`. H.264 decodes at 2160, 4K60 at ~13.5 ms a frame.
 - **Socket buffers** stayed at FreeBSD's defaults, 9 KiB send and 41 KiB receive: core's 32 MiB
