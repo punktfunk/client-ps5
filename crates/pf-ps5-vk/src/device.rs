@@ -235,7 +235,7 @@ impl GpuDevice {
             d3d11_fence: false,
             adapter_luid: None,
             queue_lock: std::sync::Arc::new(QueueLock::new()),
-            // Never taken: decode shares the graphics queue here, under `queue_lock`.
+            // Nothing takes it: this device has one queue, and no Vulkan Video decoder submits to it.
             decode_queue_lock: std::sync::Arc::new(QueueLock::new()),
         };
         Ok(Self {

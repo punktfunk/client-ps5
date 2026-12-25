@@ -41,8 +41,8 @@ pub struct Picture {
     /// Host capture PTS and the realtime decode stamp, for the overlay's display stage.
     pub pts_ns: u64,
     pub decoded_ns: u64,
-    /// The lane's present turn and this picture's number in it (`QueueLock::offer_present_turn`),
-    /// if the lane offers turns.
+    /// The stream's present turn and this picture's number in it, where the lane offers one
+    /// (`QueueLock::offer_present_turn`).
     pub turn: Option<(Arc<PresentTurn>, u64)>,
     /// The session's overlay figures, where the display stage is noted.
     pub hud: Option<Arc<punktfunk_core::hud::Stats>>,
