@@ -1,6 +1,7 @@
 //! The files a player's console holds: `settings.json` and the four identity PEMs.
 //!
-//! `fixtures/settings.json` is a v0.2.0 title's document with the settings keys a save writes now.
+//! `fixtures/settings.json` is what a v0.2.0 title wrote and never changes.
+//! `fixtures/saved.json` is the same document as a save writes it now.
 //! `fixtures/test-keys-never-real/` holds keys made once for these tests; no device ever used them. The process has one app folder,
 //! installed here, so each test takes the folder alone.
 
@@ -18,8 +19,10 @@ use pf_console_app::core::caps::VideoCaps;
 use pf_console_app::core::model::KnownHost;
 use pf_console_app::services::store::*;
 
-const SETTINGS: &str = include_str!("fixtures/settings.json");
-const WITH_ADDED_ADDRESSES: &str = include_str!("fixtures/settings-with-added-addresses.json");
+const V020: &str = include_str!("fixtures/settings.json");
+const V020_WITH_ADDED_ADDRESSES: &str = include_str!("fixtures/settings-with-added-addresses.json");
+const SAVED: &str = include_str!("fixtures/saved.json");
+const SAVED_WITH_ADDED_ADDRESSES: &str = include_str!("fixtures/saved-with-added-addresses.json");
 
 /// The identity files by name: P-256 certificate and key, then ML-DSA-87 certificate and key.
 const PEMS: [(&str, &str); 4] = [
@@ -217,12 +220,12 @@ fn stamped(fixture: &str) -> String {
     stamped
 }
 
-/// The writer's bytes are the file a v0.2.0 title left on the console, key for key.
+/// The writer's bytes, key for key.
 #[test]
 fn a_saved_document_keeps_its_bytes() {
     let folder = folder();
     save(&document()).unwrap();
-    assert_eq!(folder.text("settings.json"), SETTINGS);
+    assert_eq!(folder.text("settings.json"), SAVED);
     assert_eq!(folder.names(), ["settings.json"], "nothing else is left beside it");
 }
 
@@ -231,7 +234,7 @@ fn a_saved_document_keeps_its_bytes() {
 fn added_addresses_are_saved_and_read_back() {
     let folder = folder();
     save(&document_with_added_addresses()).unwrap();
-    assert_eq!(folder.text("settings.json"), WITH_ADDED_ADDRESSES);
+    assert_eq!(folder.text("settings.json"), SAVED_WITH_ADDED_ADDRESSES);
 
     let (state, readable) = read(&folder.dir.join("settings.json"));
     assert!(readable);
@@ -246,13 +249,19 @@ fn added_addresses_are_saved_and_read_back() {
 #[test]
 fn a_stored_document_loads_every_field() {
     let folder = folder();
-    folder.put("settings.json", SETTINGS);
+    folder.put("settings.json", V020);
     let state = load();
 
     assert_eq!(state.version.as_deref(), Some(VERSION), "a load stamps this build");
     let mut expected = document();
     expected.version = Some(VERSION.into());
+    // v0.2.0's controller pin, automatic here. No field reads it, so it rides along unknown.
+    expected.settings.extra.insert("forward_pad".into(), "".into());
     assert_eq!(state.settings, expected.settings);
+    assert_eq!(
+        state.settings.ui_scale_pct, 100,
+        "a key v0.2.0 never wrote takes its default"
+    );
     let s = &state.settings;
     assert_eq!((s.width, s.height, s.refresh_hz), (2560, 1440, 120));
     assert_eq!(s.bitrate_kbps, 65_000);
@@ -318,7 +327,7 @@ fn a_stored_document_loads_every_field() {
 #[test]
 fn a_document_read_and_saved_again_keeps_its_bytes() {
     let folder = folder();
-    for fixture in [SETTINGS, WITH_ADDED_ADDRESSES] {
+    for fixture in [SAVED, SAVED_WITH_ADDED_ADDRESSES] {
         folder.put("settings.json", fixture);
         let (state, readable) = read(&folder.dir.join("settings.json"));
         assert!(readable);
@@ -331,11 +340,25 @@ fn a_document_read_and_saved_again_keeps_its_bytes() {
 #[test]
 fn a_load_stamps_the_version_and_changes_nothing_else() {
     let folder = folder();
-    folder.put("settings.json", SETTINGS);
+    folder.put("settings.json", SAVED);
     let state = load();
-    assert_eq!(folder.text("settings.json"), stamped(SETTINGS));
+    assert_eq!(folder.text("settings.json"), stamped(SAVED));
     save(&state).unwrap();
-    assert_eq!(folder.text("settings.json"), stamped(SETTINGS));
+    assert_eq!(folder.text("settings.json"), stamped(SAVED));
+}
+
+/// Saving a v0.2.0 document keeps every key and value it held. It gains the interface size.
+#[test]
+fn a_v0_2_0_document_saves_back_whole() {
+    let folder = folder();
+    for fixture in [V020, V020_WITH_ADDED_ADDRESSES] {
+        folder.put("settings.json", fixture);
+        save(&load()).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&folder.text("settings.json")).unwrap();
+        let mut expected: serde_json::Value = serde_json::from_str(&stamped(fixture)).unwrap();
+        expected["settings"]["ui_scale_pct"] = 100.into();
+        assert_eq!(written, expected);
+    }
 }
 
 /// A pair that parses and matches is returned as the files hold it, and the files stay.
