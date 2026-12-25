@@ -4,8 +4,8 @@ Punktfunk for PS5 is a folder you copy to the console. Your title loader puts it
 screen. This page covers installing, the first stream, updating and what to do when something
 goes wrong.
 
-> **Early release.** It has streamed on a tester's PS5 on firmware 13.42. Other firmwares, loaders
-> and TVs are untested, so a report from yours helps: see [When something goes wrong](#when-something-goes-wrong).
+> **Tested on two firmwares.** It has streamed on PS5s on system software 13.42 and 14.42. Other
+> firmwares, loaders and TVs are untested, so a report from yours helps: see [When something goes wrong](#when-something-goes-wrong).
 
 ## What you need
 
@@ -20,7 +20,7 @@ goes wrong.
 ## Install
 
 1. Download `PPSA99724.zip` from the
-   [latest release](https://github.com/punktfunk/client-ps5/releases). `PPSA99724.zip.sha256`
+   [latest release](https://github.com/punktfunk/client-ps5/releases/latest). `PPSA99724.zip.sha256`
    beside it is its checksum, if you want to check the download.
 2. Extract the zip. It holds the `PPSA99724` folder.
 3. Connect your FTP client to the console and upload the whole `PPSA99724` folder into
@@ -60,17 +60,17 @@ for them. In the menus, the hint bar at the bottom names each button. **Settings
 
 - 3840×2160 at 60 or 120 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
 - HDR10 when the TV shows HDR and the host sends it.
-- VRR where the console allows it: with VRR on in the console's settings, a stream asks the
-  console to let the TV follow its pictures. Where the console refuses, the stream runs at the
-  fixed rate as before, and the log has a line that starts with `variable refresh off:`.
+- VRR: with VRR on in the console's settings, the TV follows the stream's pictures. Where the
+  console or the TV keeps its fixed rate, the stream runs at that rate as before, and the log
+  has a line that starts with `variable refresh off:`.
   [Report a problem](#report-a-problem) says how to get the log.
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
-  per signed-in user.
+  per signed-in user. The menus tick on its speaker.
 - Stereo, 5.1 and 7.1 sound.
 - From Quick actions: a keyboard that types into the host, and controller mouse, which moves
   the host's pointer with the touchpad or with the whole controller.
 
-Not yet: the controller's speaker and a USB keyboard or mouse.
+Not yet: a game's sound on the controller's speaker and a USB keyboard or mouse.
 
 HEVC at 3840×2160 and 120 Hz keeps up to about 60 Mbit/s on the console's decoder. Automatic
 bitrate stays under that by itself. PyroWave needs a fast wired link.

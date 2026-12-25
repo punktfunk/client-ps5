@@ -6,7 +6,7 @@
 <br>
 
 [![CI](https://github.com/punktfunk/client-ps5/actions/workflows/ci.yml/badge.svg)](https://github.com/punktfunk/client-ps5/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/punktfunk/client-ps5?include_prereleases&color=6c5bf3&label=release)](https://github.com/punktfunk/client-ps5/releases)
+[![Release](https://img.shields.io/github/v/release/punktfunk/client-ps5?color=6c5bf3&label=release)](https://github.com/punktfunk/client-ps5/releases)
 [![Downloads](https://img.shields.io/github/downloads/punktfunk/client-ps5/total?color=a79ff8&label=downloads)](https://github.com/punktfunk/client-ps5/releases)
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-d2c9fb)](#licence)
 
@@ -21,8 +21,9 @@ host to a PS5, built on the upstream `punktfunk-core` crate (a pinned git depend
 `Cargo.toml`) and the shared console UI. This repo is only the PS5-specific client: the console's
 platform, Videodec2, a Vulkan presenter on a statically linked RADV, and the title packaging.
 
-> **Early release.** It streams on a tester's PS5 (firmware 13.42); other firmwares, loaders and
-> TVs are untested. A release stays a pre-release until a tester has run that build.
+> **Tested on two firmwares.** It streams on PS5s on system software 13.42 and 14.42; other
+> firmwares, loaders and TVs are untested. A release stays a pre-release until its code has run
+> on a console.
 
 <p align="center">
   <img src="assets/screenshots/home.jpg" width="100%" alt="The host list, with the focused host's games below it">
@@ -41,19 +42,18 @@ What it is built to do:
 
 - 3840×2160 at 59.94 or 119.88 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
 - HDR10 when the display shows HDR and the host sends it.
-- VRR where the console allows it: with VRR on in the console's settings, a stream asks the
-  console to let the display follow its pictures. Where the console refuses, the stream runs at
-  the fixed rate as before, and Punktfunk's log has a line that starts with
-  `variable refresh off:`.
+- VRR: with VRR on in the console's settings, the display follows the stream's pictures. Where
+  the console or the display keeps its fixed rate, the stream runs at that rate as before, and
+  Punktfunk's log has a line that starts with `variable refresh off:`.
 - The Punktfunk console UI: hosts, pairing, game libraries and settings, driven by the controller.
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
-  per signed-in user.
+  per signed-in user. The menus tick on its speaker.
 - Stereo, 5.1 and 7.1 sound.
 - A keyboard that types into the host and a controller mouse for its pointer, both in the quick
   menu.
 
-Not yet: the controller's speaker, a USB keyboard or mouse, and host names (enter an IP
-address).
+Not yet: a game's sound on the controller's speaker, a USB keyboard or mouse, and host names
+(enter an IP address).
 
 ## Install it on a console
 
@@ -61,7 +61,7 @@ You need a PS5 that already runs homebrew, with a title loader that registers fo
 `/data/homebrew` and an FTP server, and a [Punktfunk host](https://docs.punktfunk.unom.io/docs/install)
 on the same network.
 
-1. Download `PPSA99724.zip` from the [latest release](https://github.com/punktfunk/client-ps5/releases)
+1. Download `PPSA99724.zip` from the [latest release](https://github.com/punktfunk/client-ps5/releases/latest)
    and extract it.
 2. Upload the whole `PPSA99724` folder to `/data/homebrew/` over FTP.
 3. Wait for your title loader to put **Punktfunk** on the home screen, then launch it and pair

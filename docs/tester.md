@@ -7,7 +7,7 @@ good result.
 
 ## What you need
 
-- **The console:** a PS5 that runs homebrew (13.42 is proven; 13.60 is what the sources
+- **The console:** a PS5 that runs homebrew (13.42 and 14.42 are proven; 13.60 is what the sources
   describe), with an FTP server on port 2121
   and a title loader that launches folders in `/data/homebrew`. A klog server on port 3232 is
   optional and helps with crashes.
