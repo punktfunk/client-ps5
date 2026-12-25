@@ -11,6 +11,7 @@
 | PS5_PayloadSDK | `b83202be7` | payload SDK + platform layer (`libps5platform.a`) | with PS5_Vulkan |
 | skia-safe | `0.158.0` | the console UI's Skia, matching `pf-console-ui` | with the punktfunk pin |
 | skia-bindings hash | `92f4495fa0fd94959e3b` | the key a build looks its Skia archive up by | with skia-safe |
+| bc7enc_rdo | `b9438627e` | the encoder of the home-screen picture (`scripts/home-art.sh`), a build tool the title does not hold | the picture needs a better encoder |
 
 A bump changes `scripts/pins.env` (and `rust-toolchain.toml` / `Cargo.toml` for the first two),
 then runs the probe and WP1's bundle before anything else ships. The About screen and the first log
