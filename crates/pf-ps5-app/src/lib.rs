@@ -49,9 +49,6 @@ const NOTICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/notices.deflate
 /// sooner, at the decoder's headroom.
 const ABR_MAX_MBPS: u32 = 650;
 
-/// The startup link probe's burst: the connection test's proven-safe target.
-const ABR_PROBE_KBPS: u32 = 320_000;
-
 /// The folder the title is installed to, where FTP reaches `launch.json` and the test-run files.
 pub const INSTALL_DIR: &str = "/app0";
 
@@ -73,6 +70,7 @@ pub fn title() -> Title {
         // The pad in hand comes first on the dial.
         own_pads: &[pf_console_app::core::model::GamepadType::DualSense],
         abr_max_mbps: Some(ABR_MAX_MBPS),
-        abr_probe_kbps: Some(ABR_PROBE_KBPS),
+        // No bound on the link probe: a PyroWave stream is paced at the rate the probe proved.
+        abr_probe_kbps: None,
     }
 }
