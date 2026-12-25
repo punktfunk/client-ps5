@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use pf_console_app::platform::{PadFeedback, PadSample, Pads};
+use pf_console_app::services::store::Settings;
 use pf_ps5_sys::pad::*;
 use pf_ps5_sys::user::*;
 
@@ -187,6 +188,17 @@ impl Pads for Ps5Pads {
                     open.note(slot, Call::VibrationMode, rc);
                 }
             }
+        }
+    }
+
+    /// Puts every pad on its motors. A menu cue plays on the coils, and a pad the console refused
+    /// to switch back after it stays silent when a game rumbles.
+    fn stream_starts(&mut self, _settings: &Settings) {
+        for (slot, open) in self.slots.iter_mut().enumerate() {
+            let Some(open) = open else { continue };
+            // SAFETY: a live handle.
+            let rc = unsafe { scePadSetVibrationMode(open.handle, VIBRATION_MODE_RUMBLE) };
+            open.note(slot, Call::VibrationMode, rc);
         }
     }
 
