@@ -1,7 +1,7 @@
 //! The files a player's console holds: `settings.json` and the four identity PEMs.
 //!
-//! `fixtures/settings.json` is what a v0.2.0 title wrote. `fixtures/test-keys-never-real/` holds
-//! keys made once for these tests; no device ever used them. The process has one app folder,
+//! `fixtures/settings.json` is a v0.2.0 title's document with the settings keys a save writes now.
+//! `fixtures/test-keys-never-real/` holds keys made once for these tests; no device ever used them. The process has one app folder,
 //! installed here, so each test takes the folder alone.
 
 use std::path::{Path, PathBuf};
