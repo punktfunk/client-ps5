@@ -72,15 +72,29 @@ type ConfigureOutputMode = unsafe extern "C" fn(i32, u32, *const Mode, *const c_
 type VrrUnpeg = unsafe extern "C" fn(i32) -> i32;
 type VrrPeg = unsafe extern "C" fn(i32, u64, u64) -> i32;
 
-/// The two calls of a variable refresh. The SDK's stub has neither name.
+/// The two calls of a variable refresh.
 struct Vrr {
     unpeg: VrrUnpeg,
     peg: VrrPeg,
 }
 
 impl Vrr {
-    /// `Err` is the lookup's code: system software 4.50 has neither call.
+    /// The title's own imports, or what a lookup by name finds where the loader bound neither.
+    /// `Err` is the lookup's code: system software before 5.02 has neither call.
     fn find() -> Result<Self, i32> {
+        let imports = [
+            sceVideoOutVrrUnpegFromFixedRate as *const (),
+            sceVideoOutVrrPegToFixedRate as *const (),
+        ];
+        // SAFETY: a live local. Volatile, because to the compiler no function is at address 0
+        // and it would drop the check.
+        let [unpeg, peg] = unsafe { core::ptr::read_volatile(&imports) };
+        if vrr::bound(unpeg.addr(), peg.addr()) {
+            return Ok(Self {
+                unpeg: sceVideoOutVrrUnpegFromFixedRate,
+                peg: sceVideoOutVrrPegToFixedRate,
+            });
+        }
         let module = kernel::module("libSceVideoOut.sprx")?;
         let unpeg = kernel::export(module, c"sceVideoOutVrrUnpegFromFixedRate")?;
         let peg = kernel::export(module, c"sceVideoOutVrrPegToFixedRate")?;
@@ -167,6 +181,10 @@ extern "C" {
     /// NID `kGVLc3htQE8`. The trailing `_` is the sized form, like `sceVideoOutModeSetAny_`:
     /// `size` is the caller's record, and a size it refuses fails `0x80290001`.
     fn sceVideoOutGetDeviceCapabilityInfo_(handle: i32, info: *mut u64, size: usize) -> i32;
+    // Only through `Vrr::find`: a call to an import the system software lacks ends the process.
+    // Not weak: the loader leaves a weak import empty even where the function exists.
+    fn sceVideoOutVrrUnpegFromFixedRate(handle: i32) -> i32;
+    fn sceVideoOutVrrPegToFixedRate(handle: i32, reserved1: u64, reserved2: u64) -> i32;
 }
 
 /// The display's capability word and the record size it answered at,

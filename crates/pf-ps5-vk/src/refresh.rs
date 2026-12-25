@@ -15,6 +15,12 @@ const LONGEST: Duration = Duration::from_millis(19);
 /// Pictures further apart than this get a repeat at an even split. It leaves a picture 1 ms to
 /// be late before [`LONGEST`], and the split 9 ms for the repeat's scan-out of 8.3.
 const SPLIT: Duration = Duration::from_millis(18);
+/// A flip this long after the one before it finds a display that follows waiting: past the
+/// scan-out of 8.3 ms, before the display's own refresh at 20.8.
+const WAITING: std::ops::RangeInclusive<Duration> = Duration::from_millis(10)..=Duration::from_millis(18);
+/// Such flips without one the display waited for: it holds its fixed rate. Half a second of a
+/// 60 Hz stream; a display that follows waits for one of the first few.
+const UNANSWERED: u32 = 30;
 /// The slowest mode that is unpegged. At 59.94 Hz a scan-out takes twice as long as the rules
 /// here count on, and the variable range is 48 to 60 Hz.
 const SLOWEST: Refresh = Refresh(100_000);
@@ -54,7 +60,8 @@ pub struct Variable {
     /// counts, so one late picture does not put a repeat where the next one arrives.
     intervals: [Duration; 2],
     repeats: u32,
-    /// Since the refresh became variable.
+    /// Since the refresh became variable. `due` counts the flips [`WAITING`] after the one before.
+    due: u32,
     flips: u64,
     repeated: u64,
     longest: Duration,
@@ -70,6 +77,7 @@ impl Variable {
             pts_ns: 0,
             intervals: [Duration::ZERO; 2],
             repeats: 0,
+            due: 0,
             flips: 0,
             repeated: 0,
             longest: Duration::ZERO,
@@ -87,14 +95,21 @@ impl Variable {
     /// A stream's frame was presented, `gap` after the one before it: `picture` is the capture
     /// time of a new one, `None` for one shown again. The first new picture unpegs the output. An
     /// output that refuses a flip between vblanks is pegged for the rest of the stream: every
-    /// picture would wait for the display's own refresh.
+    /// picture would wait for the display's own refresh. So is one that answers the unpeg and
+    /// holds its fixed rate, as with VRR off in the console's settings: it needs no repeats.
     pub fn presented(&mut self, picture: Option<u64>, gap: Duration, refresh: Refresh) {
         if self.on {
             self.flips += 1;
             self.repeated += u64::from(picture.is_none());
             self.longest = self.longest.max(gap);
-            if self.switch.is_some_and(|s| (s.at_once)().is_err()) {
-                self.peg();
+            self.due += u32::from(WAITING.contains(&gap));
+            match self.switch.map(|s| (s.at_once)()) {
+                Some(Ok(0)) if self.due >= UNANSWERED => {
+                    tracing::info!("variable refresh off: the display holds its fixed rate");
+                    self.peg();
+                }
+                Some(Err(_)) => self.peg(),
+                _ => {}
             }
         }
         let Some(pts_ns) = picture else {
@@ -164,12 +179,13 @@ mod tests {
     thread_local! {
         /// Calls the output took: unpegs, pegs.
         static CALLS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
-        static REFUSES: Cell<bool> = const { Cell::new(false) };
+        /// What the output answers about the flips it waited for.
+        static AT_ONCE: Cell<Result<u32, i32>> = const { Cell::new(Ok(0)) };
     }
 
     fn switch() -> Switch {
         CALLS.set((0, 0));
-        REFUSES.set(false);
+        AT_ONCE.set(Ok(0));
         Switch {
             unpeg: || {
                 CALLS.set((CALLS.get().0 + 1, CALLS.get().1));
@@ -179,7 +195,7 @@ mod tests {
                 CALLS.set((CALLS.get().0, CALLS.get().1 + 1));
                 0
             },
-            at_once: || if REFUSES.get() { Err(-1) } else { Ok(0) },
+            at_once: || AT_ONCE.get(),
         }
     }
 
@@ -269,7 +285,7 @@ mod tests {
 
         let mut v = Variable::new(Some(switch()));
         v.presented(Some(1), GAP, MODE);
-        REFUSES.set(true);
+        AT_ONCE.set(Err(-1));
         for pts in 2..4 {
             v.presented(Some(pts), GAP, MODE);
         }
@@ -278,5 +294,21 @@ mod tests {
         let mut v = Variable::new(Some(switch()));
         v.presented(Some(1), GAP, Refresh(59_940));
         assert_eq!(CALLS.get(), (0, 0));
+    }
+
+    #[test]
+    fn a_display_that_never_waits_goes_back_to_the_fixed_rate() {
+        let pegged = |waited: u32, gap: Duration| {
+            let mut v = Variable::new(Some(switch()));
+            AT_ONCE.set(Ok(waited));
+            for pts in 1..=u64::from(UNANSWERED) + 1 {
+                v.presented(Some(pts), gap, MODE);
+            }
+            v.repeat_in(gap).is_none()
+        };
+        assert!(pegged(0, ms(16.7)), "60 pictures a second");
+        assert!(!pegged(1, ms(16.7)), "the display follows");
+        assert!(!pegged(0, ms(8.3)), "no flip finds it waiting at 120");
+        assert!(!pegged(0, ms(19.5)), "a repeat meets the display's own refresh");
     }
 }

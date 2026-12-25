@@ -124,8 +124,8 @@ pub fn module(file: &str) -> Result<i32, i32> {
     Err(last)
 }
 
-/// A module's export by name. The SDK's link stubs lack some of what the console exports, and
-/// an import the console lacks is a null call: a missing export here is a code.
+/// A module's export by name. The console answers a title `0x80020003` for every name, so a call
+/// the client needs is an import, and this lookup only puts a code in the log.
 #[cfg(target_vendor = "sie")]
 pub fn export(module: i32, name: &core::ffi::CStr) -> Result<*mut c_void, i32> {
     let mut address = core::ptr::null_mut();

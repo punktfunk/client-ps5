@@ -24,6 +24,13 @@ pub fn release(unpeg: impl Fn() -> i32, peg: impl Fn() -> i32) -> Result<i32, i3
     Err(answer)
 }
 
+/// Whether the loader bound the title's imports of both calls. System software before 5.02 has
+/// neither and starts the title all the same: both addresses are then 0, or both are the one
+/// function that ends a process calling an import nobody provides.
+pub fn bound(unpeg: usize, peg: usize) -> bool {
+    unpeg != 0 && peg != 0 && unpeg != peg
+}
+
 /// Whether the display waits for a flip, `us` microseconds after its last scan-out began. One
 /// scan-out at 119.88 Hz takes 8.34 ms, and a flip inside it tears; the display starts one of
 /// its own at its 48 Hz floor, 20.8 ms. An output held at 119.88 Hz has a vblank every 8.34 ms,
@@ -63,6 +70,14 @@ mod tests {
         let twice = [("unpeg", ALREADY), ("peg", 0), ("unpeg", ALREADY), ("peg", 0)];
         assert_eq!(run(&twice), (Err(ALREADY), 0));
         assert_eq!(run(&[("unpeg", ALREADY), ("peg", -7), ("peg", -7)]), (Err(ALREADY), 0));
+    }
+
+    #[test]
+    fn a_call_the_loader_did_not_find_is_not_bound() {
+        assert!(bound(0x8_1000_65a0, 0x8_1000_6720));
+        assert!(!bound(0, 0));
+        assert!(!bound(0x8_1000_65a0, 0) && !bound(0, 0x8_1000_65a0));
+        assert!(!bound(0x8_0003_2780, 0x8_0003_2780), "libkernel's trap");
     }
 
     #[test]
