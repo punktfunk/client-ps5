@@ -196,7 +196,13 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
 
   A stream unpegs after its first picture and pegs at its end; an output under 100 Hz stays
   fixed. Unpeg can answer `0x8029001c` while the output is still pegged: a peg clears that and
-  a second unpeg counts. System software 4.50 has neither call.
+  a second unpeg counts.
+- **The two calls are imports** (no bundle). `sceKernelDlsym` answers a title `0x80020003` for
+  every name (PS5_Vulkan HARDWARE_FINDINGS): libkernel alone may ask (shadPS4 `dynlib.cpp`).
+  System software before 5.02 exports neither (Backport `firmware_db`). The title starts there
+  all the same, and `Vrr::find` reads both addresses as missing: 0 (PL issue 82, a 4.50
+  console) or libkernel's one trap for a missing import (Backport README). A weak import is no
+  help: the loader leaves it empty where the function exists (kodi-ps5 `VideoOutInfo.cpp`).
 - **Flips on a released output** (ProsperoLight's RADV patch; no bundle): Mesa flips at the
   next vblank, and a display that waits for a flip has none before its own refresh at 48 Hz,
   20.8 ms. Three link wraps (`scripts/link-title.sh`) reach Mesa's calls: `sceVideoOutOpen`
@@ -332,10 +338,9 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   Output** switch, off, leaves the WSI its 59.94 Hz modes only.
 - **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
   and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
-  RADV patch declares; the SDK's stub has neither, so the probe looks them up with
-  `sceKernelDlsym`). ProsperoLight declares `attribute3` `0x40040`; this title's `0x80040`
-  reads `VRR:TypeB` on 13.42, and system software 6.02 is said to refuse `0x80000` (PL
-  CONFIGURATION). Probe `output-mode` unpegs and paces flips at 60, 90, 100 and 50 a second.
+  RADV patch declares; the SDK's stub has neither, so `scripts/link-title.sh` adds them).
+  ProsperoLight declares `attribute3` `0x40040`; this title's `0x80040` reads `VRR:TypeB` on
+  13.42, and system software 6.02 is said to refuse `0x80000` (PL CONFIGURATION). Probe `output-mode` unpegs and paces flips at 60, 90, 100 and 50 a second.
 - **Videodec2:** title process only (payload contexts fail), `sceSysmoduleLoadModule(207)` first,
   memory type 12 in 16 KiB pages, a DPB at least the stream's references plus one (a six-deep
   one failed every picture `811d0302` against Intel VAAPI's nine references at 1440p; sized from
