@@ -1,11 +1,13 @@
 //! The presenter: the [`Display`] seam on the one device. Each frame clears to black, draws the
 //! newest stream picture into its fitted rectangle (when the stream layer is on), blends the UI
-//! layer over it, and presents at the next vblank.
+//! layer over it, and presents at the next vblank. While the refresh is variable
+//! ([`crate::refresh`]) that is as soon as the display has finished the frame before.
 //!
 //! Pictures arrive from the decode lanes through a [`VideoSlot`]: newest wins, and the last one
 //! shown is drawn again until a newer one arrives. A picture stays alive until the frame that
 //! sampled it has finished on the GPU.
 
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +20,7 @@ use crate::device::GpuDevice;
 use crate::output::Output;
 use crate::picture::{Picture, Planes, VideoSlot};
 use crate::pipelines::Pipelines;
+use crate::refresh::{Switch, Variable};
 use crate::ui::{UiLayer, FRAMES};
 
 /// Tonemap source peak for a PQ stream on this SDR output, in 203-nit units (~1000 nits).
@@ -45,6 +48,9 @@ struct Readback {
     ptr: *mut u8,
 }
 
+/// On the console the one drop is at exit, and it leaves the Skia context, the swapchain and the
+/// device alive: the system frees them with the process, and a teardown that hangs or faults would
+/// break Quit. An output swapped during a stream is still destroyed (`rebuild`).
 pub struct Presenter {
     dev: Arc<GpuDevice>,
     output: Output,
@@ -56,7 +62,7 @@ pub struct Presenter {
     desc_pool: vk::DescriptorPool,
     frames: Vec<FrameRes>,
     frame: usize,
-    ui: UiLayer,
+    ui: ManuallyDrop<UiLayer>,
     slot: Arc<VideoSlot>,
     current: Option<Arc<Picture>>,
     stream: Option<Fit>,
@@ -65,6 +71,7 @@ pub struct Presenter {
     readback_sets: [vk::DescriptorSet; 3],
     /// The display refused an HDR10 output once; PQ is tonemapped from then on.
     hdr_refused: bool,
+    variable: Variable,
 }
 
 // SAFETY: the read-back pointer maps memory this struct owns; the presenter lives on the main
@@ -72,8 +79,9 @@ pub struct Presenter {
 unsafe impl Send for Presenter {}
 
 impl Presenter {
-    /// Builds the output, pipelines and UI layer on `dev`. `slot` is shared with the lanes.
-    pub fn new(dev: Arc<GpuDevice>, slot: Arc<VideoSlot>) -> Result<Self> {
+    /// Builds the output, pipelines and UI layer on `dev`. `slot` is shared with the lanes;
+    /// `switch` is the output's variable refresh, where it has one.
+    pub fn new(dev: Arc<GpuDevice>, slot: Arc<VideoSlot>, switch: Option<Switch>) -> Result<Self> {
         let output = Output::new(&dev, false)?;
         let pipes = Pipelines::new(&dev, output.format, output.hdr, output.final_layout)?;
         let framebuffers = output
@@ -132,7 +140,7 @@ impl Presenter {
             });
         }
         let readback_sets = alloc_sets(&dev, desc_pool, &pipes)?;
-        let ui = UiLayer::new(&dev, output.extent)?;
+        let ui = ManuallyDrop::new(UiLayer::new(&dev, output.extent)?);
         // The presenter runs on the main thread, decode on the pump: take present turns so a
         // picture handed over is presented ahead of the next decode on the shared queue.
         dev.vkd.queue_lock.take_turns();
@@ -155,6 +163,7 @@ impl Presenter {
             readback: None,
             readback_sets,
             hdr_refused: false,
+            variable: Variable::new(switch),
         })
     }
 
@@ -503,29 +512,43 @@ impl Display for Presenter {
         let now = Instant::now();
         let late = Duration::from_nanos(self.refresh().period_ns() * 3 / 2);
         report.missed = match report.decode_to_present_us {
-            // A picture that sat through a vblank it could have shown at.
+            // A picture that sat through a vblank it could have shown at. With a variable refresh:
+            // one that waited longer than the scan-out before it can explain.
             Some(waited) => Duration::from_micros(waited.into()) > late,
             // A stream presents on arrival, so a gap between frames is no miss.
             None if self.stream.is_some() => false,
             None => self.last_present.is_some_and(|t| now - t > late),
         };
-        self.last_present = Some(now);
-        if report.new_picture {
-            if let Some(p) = &self.current {
-                note_displayed(p);
-            }
+        let gap = self.last_present.replace(now).map_or(Duration::ZERO, |t| now - t);
+        let new = self.current.as_ref().filter(|_| report.new_picture);
+        if let Some(p) = new {
+            note_displayed(p);
+        }
+        if self.stream.is_some() {
+            self.variable
+                .presented(new.map(|p| p.pts_ns), gap, Refresh(self.output.refresh_mhz));
         }
         self.frame = (f + 1) % FRAMES;
         Ok(report)
     }
 
+    /// Also true when a variable refresh needs the picture on screen again: the frame the caller
+    /// then draws shows it, or a newer one that arrives meanwhile.
     fn wait_picture(&self, timeout: Duration) -> bool {
-        self.slot.wait(timeout)
+        let since = self.last_present.map_or(Duration::ZERO, |t| t.elapsed());
+        match self.variable.repeat_in(since) {
+            Some(due) if due <= timeout => {
+                self.slot.wait(due);
+                true
+            }
+            _ => self.slot.wait(timeout),
+        }
     }
 
     fn set_stream(&mut self, on: bool, fit: Fit) {
         self.stream = on.then_some(fit);
         if !on {
+            self.variable.end();
             self.slot.clear();
             self.current = None;
         }
@@ -629,18 +652,26 @@ fn note_displayed(picture: &Picture) {
 
 impl Drop for Presenter {
     fn drop(&mut self) {
+        if cfg!(target_vendor = "sie") {
+            // The GPU may still read the frames' pictures, and the lanes drop their device handles
+            // after this one.
+            std::mem::forget((std::mem::take(&mut self.frames), self.dev.clone()));
+            return;
+        }
         self.wait_idle();
         for fr in &mut self.frames {
             fr.in_use = None;
         }
         self.current = None;
         let dev = &self.dev;
-        // SAFETY: the device is idle and every handle below was created by this presenter.
+        // SAFETY: the device is idle and every handle below was created by this presenter. The UI
+        // layer is dropped once, and nothing uses it afterwards.
         unsafe {
             if let Some(rb) = self.readback.take() {
                 destroy_readback(dev, &rb);
             }
             self.ui.destroy(dev);
+            ManuallyDrop::drop(&mut self.ui);
             for fr in self.frames.drain(..) {
                 dev.device.destroy_fence(fr.fence, None);
                 dev.device.destroy_semaphore(fr.ready, None);

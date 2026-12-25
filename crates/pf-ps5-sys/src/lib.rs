@@ -21,6 +21,7 @@ pub mod videodec2;
 #[cfg(target_vendor = "sie")]
 pub mod videoout;
 pub mod vk;
+pub mod vrr;
 
 /// An SCE error code as the operator log line spells it.
 pub fn sce_error(code: i32) -> String {

@@ -280,7 +280,7 @@ fn display(opts: &Options) -> Result<(Box<dyn Display>, HostVideo, String, Strin
             Ok(dev) => {
                 let dev = Arc::new(dev);
                 let slot = Arc::new(pf_ps5_vk::VideoSlot::default());
-                let presenter = pf_ps5_vk::Presenter::new(dev.clone(), slot.clone())?;
+                let presenter = pf_ps5_vk::Presenter::new(dev.clone(), slot.clone(), None)?;
                 let gpu = dev.name.clone();
                 let ui = presenter.ui();
                 return Ok((

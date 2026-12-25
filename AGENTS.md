@@ -9,7 +9,7 @@ on Vulkan (RADV linked statically), the shared console UI, PyroWave and Videodec
 | Crate | What | `unsafe` |
 | --- | --- | --- |
 | `pf-ps5-app` | the PS5's version, pins, notices and `Title`; the run loop, seams, media assembly and fakes are `pf-console-app`'s | forbidden |
-| `pf-ps5-vk` | device, presenter, UI layer, PyroWave lane (Linux + console only) | with `// SAFETY:` |
+| `pf-ps5-vk` | device, presenter, UI layer, PyroWave lane (Linux + console only), the variable-refresh rules (anywhere) | with `// SAFETY:` |
 | `pf-ps5-sys` | hand-written console FFI, layout tests, libc shims | with `// SAFETY:` |
 | `pf-ps5-platform` | the console's seam implementations (pure maps build anywhere) | via sys/vk |
 | `pf-ps5-host` | the seams on a dev box (Vulkan offscreen on Linux, CPU raster on macOS) | loading Vulkan, with `// SAFETY:` |

@@ -12,9 +12,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use pf_console_app::core::caps::VideoCaps;
 use pf_console_app::core::media::VideoSink;
+use pf_console_app::logger::launch_param;
 use pf_console_app::platform::{DeviceInfo, Platform, Storage, StreamSpec, VideoDecoders};
+use pf_ps5_sys::videoout;
+use pf_ps5_vk::refresh::Switch;
 use pf_ps5_vk::{GpuDevice, Presenter, PyroLane, Target, VideoSlot};
 use punktfunk_core::quic::Codec;
+
+use crate::decode_cost;
+pub use videodec2::{loaded as videodec2_loaded, Session, Setup};
 
 /// Title-local writable storage; present when `param.json` sets `downloadDataSize`.
 const DOWNLOAD0: &str = "/download0";
@@ -88,7 +94,10 @@ impl VideoDecoders for Ps5Video {
         match spec.codec {
             Codec::PyroWave => self.pyro.open(spec),
             // Videodec2 has no AV1: it refuses the stream with its own error.
-            Codec::H264 | Codec::H265 | Codec::Av1 => self.vd2.open(spec),
+            Codec::H264 | Codec::H265 | Codec::Av1 => {
+                let workers = launch_override("decoder_workers", decode_cost::parse_workers);
+                self.vd2.open(spec, workers.unwrap_or(decode_cost::WORKERS))
+            }
         }
     }
 
@@ -99,10 +108,10 @@ impl VideoDecoders for Ps5Video {
         }
     }
 
-    /// Eight, not the host's four: Videodec2 spreads a picture's slices across its cores, and
-    /// 4K120 HEVC decodes 0.6-0.8 ms faster and holds 60 Mbit/s.
+    /// Videodec2 spreads a picture's slices across its workers, so more of them cost less time
+    /// per KB. The trait names no mode: a 1080p stream is asked for the same count as a 4K one.
     fn slices(&self) -> u8 {
-        8
+        launch_override("decoder_slices", decode_cost::parse_slices).unwrap_or(decode_cost::SLICES)
     }
 
     fn max_pixel_rate(&self, codec: Codec) -> Option<u64> {
@@ -113,11 +122,21 @@ impl VideoDecoders for Ps5Video {
     }
 }
 
-/// Narrows this thread, and so every thread it starts from here on, to the CPUs Videodec2's
-/// workers are not given. `ProsperoLight` keeps every stream thread off them
-/// (`src/moonlight_stream.cpp:4646-4659`) and decodes 4K120 HEVC at 56 Mbit/s in 6.9 ms a
-/// picture; sharing them, this title took 7.4-8.7 ms at 4.5 Mbit/s. Runs before logging exists,
-/// so it reports to the kernel log.
+/// A value a test run puts into `launch.json` (`scripts/deploy.py`) to compare decoder
+/// configurations on one build. A player's launch has none.
+fn launch_override<T>(key: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
+    let text = launch_param(key)?;
+    let value = parse(text);
+    if value.is_none() {
+        tracing::warn!("launch.json: {key} {text:?} is out of range, ignored");
+    }
+    value
+}
+
+/// Narrows this thread, and so every thread it starts from here on, off the three cores
+/// Videodec2's workers run on ([`decode_cost::WORKERS`]): a CPU both use makes every picture
+/// slower. A test run that widens the workers with `decoder_workers` shares the CPUs it adds. Runs
+/// before logging exists, so it reports to the kernel log.
 fn keep_off_decoder_cpus() {
     use pf_ps5_sys::kernel::{set_thread_affinity, thread_affinity};
     use std::io::Write as _;
@@ -141,8 +160,8 @@ fn keep_off_decoder_cpus() {
 /// on the next launch. An unreadable capability keeps HDR on; the presenter still falls back to
 /// SDR when the output refuses HDR10.
 fn display_hdr() -> bool {
-    use pf_ps5_sys::videoout::{device_capability, CAPABILITY_BT2020_PQ};
     use std::io::Write as _;
+    use videoout::{device_capability, CAPABILITY_BT2020_PQ};
     let (hdr, line) = match device_capability() {
         Ok((word, size)) => {
             let hdr = word & CAPABILITY_BT2020_PQ != 0;
@@ -193,8 +212,10 @@ fn system_fonts(language: Option<&str>) -> Vec<PathBuf> {
     found.map(|d| crate::fonts::faces(d, language)).unwrap_or_default()
 }
 
-/// The data directory and the kernel log, for the probe, which needs nothing else.
+/// The data directory and the kernel log, for the probe. Videodec2 loads first, as in
+/// [`bring_up`].
 pub fn probe_parts() -> (PathBuf, Box<dyn std::io::Write + Send>) {
+    videodec2::warm_up();
     (storage().0, Box::new(klog::Klog::default()))
 }
 
@@ -221,7 +242,12 @@ fn bring_up() -> Result<Platform> {
     let hdr = display_hdr();
     let dev = Arc::new(GpuDevice::new(entry(), Target::Display).context("bring up the GPU")?);
     let slot = Arc::new(VideoSlot::default());
-    let presenter = Presenter::new(dev.clone(), slot.clone()).context("bring up the display")?;
+    let refresh = Switch {
+        unpeg: videoout::unpeg,
+        peg: videoout::peg,
+        at_once: videoout::flips_at_once,
+    };
+    let presenter = Presenter::new(dev.clone(), slot.clone(), Some(refresh)).context("bring up the display")?;
     let languages = system_languages();
     let device = DeviceInfo {
         platform: "ps5",

@@ -41,6 +41,10 @@ What it is built to do:
 
 - 3840×2160 at 59.94 or 119.88 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
 - HDR10 when the display shows HDR and the host sends it.
+- VRR where the console allows it: with VRR on in the console's settings, a stream asks the
+  console to let the display follow its pictures. Where the console refuses, the stream runs at
+  the fixed rate as before, and Punktfunk's log has a line that starts with
+  `variable refresh off:`.
 - The Punktfunk console UI: hosts, pairing, game libraries and settings, driven by the controller.
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
   per signed-in user.
@@ -48,7 +52,7 @@ What it is built to do:
 - A keyboard that types into the host and a controller mouse for its pointer, both in the quick
   menu.
 
-Not yet: the controller's speaker, a USB keyboard or mouse, VRR, and host names (enter an IP
+Not yet: the controller's speaker, a USB keyboard or mouse, and host names (enter an IP
 address).
 
 ## Install it on a console

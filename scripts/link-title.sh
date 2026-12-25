@@ -63,6 +63,8 @@ own+=(--defsym=_Z11SkLogVAList13SkLogPriorityPKcP13__va_list_tag=pf_ps5_sk_log_v
 # Socket flags through the console's SO_NBIO where fcntl and FIONBIO are refused, shared
 # descriptors where it refuses a duplicate, socket buffers its cap refuses (shim.rs).
 own+=(--wrap=fcntl --wrap=ioctl --wrap=close --wrap=setsockopt)
+# What Mesa asks of the display and the GPU, for a variable refresh during a stream (videoout.rs).
+own+=(--wrap=sceVideoOutOpen --wrap=sceVideoOutSubmitFlip --wrap=sceAgcDriverSubmitDcb)
 { echo '{'; echo '    local:'; printf '        %s;\n' "${shims[@]}"; echo '};'; } > "$work/own-local.map"
 
 # Rust's FreeBSD 11 bindings name these by symbol version; the console's stubs carry none.

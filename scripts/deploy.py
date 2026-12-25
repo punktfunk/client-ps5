@@ -4,7 +4,9 @@
 Everything else first, then eboot.bin, then sce_sys/param.json last, so a half-finished deploy
 never looks like a title. Files whose size already matches are skipped (not eboot.bin, whose
 size the server reports decoded). With TELEMETRY=ip:port, writes launch.json so the title
-streams its log there. Close the title on the console before deploying.
+streams its log there. DECODER_SLICES (1 to 32) and DECODER_WORKERS (a CPU mask, 0x3f) go there
+too, for a test run that compares decoder configurations; without them the build picks. Close the
+title on the console before deploying.
 """
 import json
 import os
@@ -39,7 +41,15 @@ def main() -> int:
         print(f"  sent  {rel}")
     telemetry = os.environ.get("TELEMETRY", "")
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump({"telemetry": telemetry, "telemetry_level": os.environ.get("TELEMETRY_LEVEL", "info")}, f)
+        json.dump(
+            {
+                "telemetry": telemetry,
+                "telemetry_level": os.environ.get("TELEMETRY_LEVEL", "info"),
+                "decoder_slices": os.environ.get("DECODER_SLICES", ""),
+                "decoder_workers": os.environ.get("DECODER_WORKERS", ""),
+            },
+            f,
+        )
     ps5ftp.upload(ftp, f.name, f"{remote_root}/launch.json")
     os.unlink(f.name)
     print(f"deployed {title_id}; a new title folder needs up to 45 s before it launches")

@@ -184,6 +184,8 @@ extern "C" {
     ) -> i32;
     /// The address of a module's export, by name.
     pub fn sceKernelDlsym(module: i32, symbol: *const c_char, address: *mut *mut c_void) -> i32;
+    /// Microseconds since the process started.
+    pub fn sceKernelGetProcessTime() -> u64;
     pub fn sceKernelUsleep(micros: u32) -> i32;
     /// The sandbox's ten-character directory name; see [`sandbox_word`].
     pub fn sceKernelGetFsSandboxRandomWord() -> *const c_char;

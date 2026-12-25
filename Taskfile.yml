@@ -82,9 +82,14 @@ tasks:
   package-probe:
     desc: The probe as its own title (TITLE_ID_PROBE, default PPSA99725)
     env: { PKG_VERSION: '{{.PKG_VERSION}}' }
+    preconditions:
+      - sh: cd assets/vd2-bench && test -f slices-8.h265 && test -f slices-16.h265 && test -f slices-32.h265
+        msg: 'The benchmark clips are missing: run scripts/vd2-bench-clips.sh first.'
     cmds:
       - bash scripts/cargo-ps5.sh build --probe
       - bash scripts/link-title.sh target/x86_64-sie-ps5/release/libpf_ps5_title.a {{.PROBE_ID}} "Punktfunk Probe"
+      # The clips of the vd2-bench check, which it reads from /app0/vd2-bench.
+      - cp -R assets/vd2-bench dist/{{.PROBE_ID}}/vd2-bench
       - cd dist && rm -f {{.PROBE_ID}}.zip && zip -qr {{.PROBE_ID}}.zip {{.PROBE_ID}} && sha256sum {{.PROBE_ID}}.zip > {{.PROBE_ID}}.zip.sha256
 
   unpack:
@@ -93,7 +98,7 @@ tasks:
       - python3 scripts/unpack.py {{.CLI_ARGS}}
 
   deploy:
-    desc: Upload dist/<TITLE_ID>/ over FTP (TELEMETRY=ip:port streams the log to `nc -lk port`)
+    desc: Upload dist/<TITLE_ID>/ over FTP (TELEMETRY=ip:port streams the log to `nc -lk port`; DECODER_SLICES and DECODER_WORKERS are for test runs)
     cmds: [python3 scripts/deploy.py]
 
   probe-deploy:
@@ -106,6 +111,11 @@ tasks:
     env: { TITLE_ID: '{{.PROBE_ID}}' }
     cmds:
       - python3 scripts/probe.py host {{.CLI_ARGS}}
+
+  probe-bench:
+    desc: Make the probe run the decoder benchmark alone, until the next probe-host
+    env: { TITLE_ID: '{{.PROBE_ID}}' }
+    cmds: [python3 scripts/probe.py bench]
 
   probe-fetch:
     desc: Fetch the probe's log into bundles/<probe id>/ and print its verdict

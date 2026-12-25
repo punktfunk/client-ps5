@@ -4,6 +4,7 @@
 //! leans on them: memory, threads, sync, clocks, files, entropy, sockets, TLS, discovery, an async
 //! runtime, then a headless session against a real host. A check prints its `start` line first,
 //! so a probe that dies (the console aborts on a refused syscall) names the check it died in.
+//! `only` in `probe.json` runs just the checks it names.
 //!
 //! Runs the same on a developer box, where every line should read `ok`.
 
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
+
+mod bench;
 
 /// What the tester's `probe.json` says about their host. Every field optional: without a host
 /// the network-to-host checks print `skip`.
@@ -33,6 +36,8 @@ pub struct Config {
     pub frames: Option<u32>,
     /// End with `std::process::abort` after the log is written, to prove the crash path.
     pub abort: bool,
+    /// Run only the checks named here; absent runs every check.
+    pub only: Option<Vec<String>>,
 }
 
 /// Where a check's line goes: the log file, stdout, and the platform's own log.
@@ -105,6 +110,9 @@ const CHECKS: &[(&str, Check)] = &[
     ("haptics", haptics),
 ];
 
+/// The check after [`CHECKS`], which writes a line for each decoder configuration it measures.
+const BENCH: &str = "vd2-bench";
+
 /// Runs every check in order. Returns how many failed.
 pub fn run(ctx: &Ctx, out: &mut Out) -> u32 {
     out.line(&format!(
@@ -112,21 +120,15 @@ pub fn run(ctx: &Ctx, out: &mut Out) -> u32 {
         pf_ps5_app::build_id(),
         ctx.config.host
     ));
+    let only = ctx.config.only.as_ref();
+    let wanted = |name: &str| only.is_none_or(|only| only.iter().any(|o| o == name));
     for (i, (name, check)) in CHECKS.iter().enumerate() {
-        let n = i + 1;
-        out.line(&format!("probe {n:02} start {name}"));
-        let started = Instant::now();
-        match check(ctx) {
-            Ok(Outcome::Ok(detail)) => out.line(&format!(
-                "probe {n:02} ok {name}: {detail} ({} ms)",
-                started.elapsed().as_millis()
-            )),
-            Ok(Outcome::Skip(why)) => out.line(&format!("probe {n:02} skip {name}: {why}")),
-            Err(e) => {
-                out.failed += 1;
-                out.line(&format!("probe {n:02} fail {name}: {e:#}"));
-            }
+        if wanted(name) {
+            numbered(i + 1, name, out, |_| check(ctx));
         }
+    }
+    if wanted(BENCH) {
+        numbered(CHECKS.len() + 1, BENCH, out, |out| bench::run(&mut |row| out.line(row)));
     }
     out.line(&format!("probe end: {} failed", out.failed));
     if ctx.config.abort {
@@ -134,6 +136,23 @@ pub fn run(ctx: &Ctx, out: &mut Out) -> u32 {
         std::process::abort();
     }
     out.failed
+}
+
+/// Runs check `n` between its `start` line and its result line.
+fn numbered(n: usize, name: &str, out: &mut Out, check: impl FnOnce(&mut Out) -> Result<Outcome>) {
+    out.line(&format!("probe {n:02} start {name}"));
+    let started = Instant::now();
+    match check(out) {
+        Ok(Outcome::Ok(detail)) => out.line(&format!(
+            "probe {n:02} ok {name}: {detail} ({} ms)",
+            started.elapsed().as_millis()
+        )),
+        Ok(Outcome::Skip(why)) => out.line(&format!("probe {n:02} skip {name}: {why}")),
+        Err(e) => {
+            out.failed += 1;
+            out.line(&format!("probe {n:02} fail {name}: {e:#}"));
+        }
+    }
 }
 
 /// Reads `probe.json` from the data directory; absent reads as no host.
