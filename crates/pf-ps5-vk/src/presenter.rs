@@ -7,6 +7,7 @@
 //! shown is drawn again until a newer one arrives. A picture stays alive until the frame that
 //! sampled it has finished on the GPU.
 
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,9 @@ struct Readback {
     ptr: *mut u8,
 }
 
+/// On the console the one drop is at exit, and it leaves the Skia context, the swapchain and the
+/// device alive: the system frees them with the process, and a teardown that hangs or faults would
+/// break Quit. An output swapped during a stream is still destroyed (`rebuild`).
 pub struct Presenter {
     dev: Arc<GpuDevice>,
     output: Output,
@@ -58,7 +62,7 @@ pub struct Presenter {
     desc_pool: vk::DescriptorPool,
     frames: Vec<FrameRes>,
     frame: usize,
-    ui: UiLayer,
+    ui: ManuallyDrop<UiLayer>,
     slot: Arc<VideoSlot>,
     current: Option<Arc<Picture>>,
     stream: Option<Fit>,
@@ -136,7 +140,7 @@ impl Presenter {
             });
         }
         let readback_sets = alloc_sets(&dev, desc_pool, &pipes)?;
-        let ui = UiLayer::new(&dev, output.extent)?;
+        let ui = ManuallyDrop::new(UiLayer::new(&dev, output.extent)?);
         // The presenter runs on the main thread, decode on the pump: take present turns so a
         // picture handed over is presented ahead of the next decode on the shared queue.
         dev.vkd.queue_lock.take_turns();
@@ -648,18 +652,26 @@ fn note_displayed(picture: &Picture) {
 
 impl Drop for Presenter {
     fn drop(&mut self) {
+        if cfg!(target_vendor = "sie") {
+            // The GPU may still read the frames' pictures, and the lanes drop their device handles
+            // after this one.
+            std::mem::forget((std::mem::take(&mut self.frames), self.dev.clone()));
+            return;
+        }
         self.wait_idle();
         for fr in &mut self.frames {
             fr.in_use = None;
         }
         self.current = None;
         let dev = &self.dev;
-        // SAFETY: the device is idle and every handle below was created by this presenter.
+        // SAFETY: the device is idle and every handle below was created by this presenter. The UI
+        // layer is dropped once, and nothing uses it afterwards.
         unsafe {
             if let Some(rb) = self.readback.take() {
                 destroy_readback(dev, &rb);
             }
             self.ui.destroy(dev);
+            ManuallyDrop::drop(&mut self.ui);
             for fr in self.frames.drain(..) {
                 dev.device.destroy_fence(fr.fence, None);
                 dev.device.destroy_semaphore(fr.ready, None);
