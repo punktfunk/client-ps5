@@ -54,7 +54,9 @@ task deploy
 | Hold the touchpad click, press R3 | Send Guide to the host |
 
 The Create and PS buttons belong to the console and never reach the game; the last two rows stand in
-for them. In the menus, the hint bar at the bottom names each button. **Settings → Input → Shortcuts** changes the two shortcuts.
+for them. In the menus, the hint bar at the bottom names each button. **Settings → Input → Shortcuts**
+lists all four and changes the first two. When a stream starts, a line over the picture names the
+first two for six seconds.
 
 ## What works
 
