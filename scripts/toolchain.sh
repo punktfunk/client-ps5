@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the PS5 toolchain under .toolchains/: the pinned PS5_Vulkan tree with its Mesa and
 # payload-SDK forks beside it, the SDK and RADV built by that tree's own scripts, the title
-# converter (ps5-native-tool), the libc.prx companion, and the pinned nightly with rust-src.
+# converter (ps5-native-tool), the libc.prx companion, the home-screen picture's encoder, and the
+# pinned nightly with rust-src.
 # Idempotent: a finished step is skipped. Runs in the Docker image (task docker:toolchain).
 set -euo pipefail
 
@@ -51,6 +52,7 @@ if [[ ! -x $tool ]]; then
         "$native/elf_object.cpp" "$native/sce_module_writer.cpp" "$zlib" -o "$tool"
 fi
 echo "==> ps5-native-tool"
+bash "$root/scripts/home-art.sh"
 
 [[ -f $vk/runtime/libc.prx ]] || bash "$vk/tools/rebuild-libc.sh"
 echo "==> libc.prx $(sha256sum "$vk/runtime/libc.prx" | cut -c1-12)"

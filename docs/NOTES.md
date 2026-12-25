@@ -409,7 +409,8 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   (bound to a no-op here); malloc is wrapped onto the platform heap; TLS is emulated
   (`has-thread-local: false` in the target); `kern.rng_pseudo` is the proven entropy sysctl.
 - **Packaging:** `/data/homebrew/<TITLE_ID>/` with `eboot.bin` (fake-signed SELF from
-  `ps5-native-tool`), `sce_module/libc.prx`, `sce_sys/param.json`, `sce_sys/icon0.png` (512²).
+  `ps5-native-tool`), `sce_module/libc.prx`, `sce_sys/param.json`, `sce_sys/icon0.png` (512²), and
+  `sce_sys/pic0.dds` and `pic1.dds` (3840×2160 BC7, 8,294,548 bytes; `scripts/home-art.sh`).
   `/download0` exists when `downloadDataSize` > 0. Files FTP must read are 0666/0777.
 - **Ids in use elsewhere:** PPSA99002 (ProsperoLight), 99008, 99010, 99014, 99015, 99130, 99169,
   99988, 99996–99999. This client is PPSA99724 and its probe PPSA99725: no public repository

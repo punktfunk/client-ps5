@@ -210,6 +210,15 @@ the address in `.env`.
 A new title takes up to 45 seconds. If it is still missing, start your title loader and wait
 again.
 
+### The home screen shows no background, or the old one
+
+ShadowMountPlus copies a title's pictures to `/user/appmeta/PPSA99724/` when it first registers the
+title. A later deploy replaces them in `/data/homebrew` only. Upload `pic0.dds` and `pic1.dds` from
+`dist/PPSA99724/sce_sys/` to `/user/appmeta/PPSA99724/` over FTP, then restart the console.
+
+Don't delete Punktfunk from the home screen for this. The console may delete its paired hosts and
+settings with it.
+
 ### `No bundle on the console yet` or `No probe.log on the console yet`
 
 The title did not finish its run. Queue the run again, launch, and wait for the title to close by
