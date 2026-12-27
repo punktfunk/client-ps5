@@ -15,7 +15,7 @@ id or probe log; the rest is **sourced, not proven**.
 | 4 | stream loop, input thread, dial, chord, rumble/light/triggers, AudioOut, reconnect | pad routing, trigger translation, audio ring | input feel, triggers, audio drift |
 
 Not built yet: system-event polling and a hostname resolver (probes `system-status` and `names`
-come first), and an output that leaves HDR for an SDR stream (probe `output-mode` first).
+come first). An output that leaves HDR for an SDR stream is not possible (Output range, below).
 
 ## Deviations from the plan, and why
 
@@ -181,21 +181,22 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   size as a third argument and fills a `u64` whose `0x80` bit is BT.2020 PQ (shadPS4
   `video_out.h`). Without the size it fails `0x80290001` (round 8); round 9 proves the rest. The
   client asks for HDR only with the bit set, or when the call fails.
-- **Output mode:** the PS4's request is `sceVideoOutModeSetAny_` on a 32-byte record, then
-  `sceVideoOutConfigureOutputMode_(handle, 0, mode, NULL, 32, 0)`; its `colorimetry` byte is
-  `0xff` for any and 12 for BT.2020 PQ (shadPS4 `video_out.cpp`). The PS5's request is
-  `sceVideoOutConfigureOutput(handle, preset, options, 0, 0)`: `InitializeOutputOptions` fills
-  64 bytes whose first word is `0x00ff0000`, so its third byte looks like the same colorimetry.
-  `sceVideoOutGetOutputStatus` fills 48 bytes; the second word is 1 while the display is sent
-  SDR and 2 while it is sent HDR (SavageWindRecomp, measured in a title). Which request brings
-  the output to 709 with HDR On is what probe `output-mode` shows: it tries every colorimetry
-  through both and reads the status after each. Firmware's own state codes are `0x5` (709),
-  `0x2` (RGB), `0xe` and `0xd` (BT.2020 PQ) in `notify ready-scanin … col:`.
+- **Output range:** a title gets SDR or HDR for its whole run. The console picks at launch from
+  `param.json`: `attribute` bit `0x20000000` with the console's HDR on sends HDR, menus and SDR
+  streams included; without the bit HDR10 buffers are refused `0x80290003` (EVO-PLAYER-PS5
+  `hdr-sdr-switching.md`, 13.60, console on "On When Supported"). Nothing a running title may
+  ask changes it (14.42, probe `output-mode`, watched on the TV's HDR badge):
+  - `sceVideoOutConfigureOutput` options with any colorimetry 0 to 17: `0x80290001`.
+  - `sceVideoOutConfigureOutputMode_(handle, 0, mode, NULL, 32, 16)`: colorimetry `0xff` and
+    `0x0c` are the HDR output it has; `0x13` answers 0 and blacks the TV out for 2 s, and the TV
+    then shows HDR again. A last argument other than 16 is refused `0x80290001`.
+  - `sceVideoOutGetOutputStatus` fills 48 bytes; the second word is 1 for SDR and 2 for HDR, and
+    it agreed with the TV throughout.
 - **Refresh:** a title that declares 120 Hz opens `VideoOut` at 119.88 (`ref:d`), and on a
   display that shows 3840x2160 only at 60 Hz the console then sends 1920x1080 (a player's
   projector, 2026-11-25; no log). The request that holds 59.94 is not known: the mode record's
-  refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`), and probe `output-mode`
-  lists the presets the output takes. The console's own **Enable 120 Hz
+  refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`). Of presets 0 to 31 the
+  output takes 1 and 15 alone (14.42, probe `output-mode`). The console's own **Enable 120 Hz
   Output** switch, off, leaves the WSI its 59.94 Hz modes only.
 - **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
   and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
