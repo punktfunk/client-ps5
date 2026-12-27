@@ -47,13 +47,13 @@ What it is built to do:
   Punktfunk's log has a line that starts with `variable refresh off:`.
 - The Punktfunk console UI: hosts, pairing, game libraries and settings, driven by the controller.
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
-  per signed-in user. The menus tick on its speaker.
+  per signed-in user. The controller's speaker plays the sound a game sends it, and the menus'
+  ticks.
+- A USB or Bluetooth keyboard and mouse, connected to the console. Without them, the quick menu
+  has a keyboard that types into the host and a controller mouse for its pointer.
 - Stereo, 5.1 and 7.1 sound.
-- A keyboard that types into the host and a controller mouse for its pointer, both in the quick
-  menu.
 
-Not yet: a game's sound on the controller's speaker, a USB keyboard or mouse, and host names
-(enter an IP address).
+Not yet: host names (enter an IP address).
 
 ## Install it on a console
 

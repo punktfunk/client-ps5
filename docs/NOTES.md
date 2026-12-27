@@ -8,14 +8,14 @@ id or probe log; the rest is **sourced, not proven**.
 
 | WP | Written | Proven without a console | Needs a console run for |
 | --- | --- | --- | --- |
-| 0 | probe (28 checks), target JSON, toolchain + link scripts, FFI with layout tests | probe passes on macOS and Linux; layouts pinned; title and probe link in CI (artifact `title`) | `sockbuf` and `mdns`; the rest passed on 13.42 (round 1) |
+| 0 | probe (31 checks), target JSON, toolchain + link scripts, FFI with layout tests | probe passes on macOS and Linux; layouts pinned; title and probe link in CI (artifact `title`) | `sockbuf` and `mdns`; the rest passed on 13.42 (round 1) |
 | 1 | device, `VK_KHR_display` output, presenter, read-back, PyroWave lane | presenter renders the console on lavapipe (CI artifact) | swapchain at 119.88 Hz, pacing record, PyroWave feature line |
 | 2 | console hosting, service loop, store, pairing, library, art | fakes and the host platform; menu test run produces a PNG | Skia's Vulkan backend on RADV (R4) |
 | 3 | stage/timeline/pump (lifted), Videodec2 lane, PyroWave lane | stage tests incl. intra-only anchors | Videodec2 decode, the import step taken, 4K120 budgets |
 | 4 | stream loop, input thread, dial, chord, rumble/light/triggers, AudioOut, reconnect | pad routing, trigger translation, audio ring | input feel, triggers, audio drift |
 
-Not built yet: the pad's speaker and a USB keyboard or mouse (plan §9), system-event polling and
-a hostname resolver (probes `system-status` and `names` come first).
+Not built yet: system-event polling and a hostname resolver (probes `system-status` and `names`
+come first), and an output that leaves HDR for an SDR stream (probe `output-mode` first).
 
 ## Deviations from the plan, and why
 
@@ -183,32 +183,36 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   client asks for HDR only with the bit set, or when the call fails.
 - **Output mode:** the PS4's request is `sceVideoOutModeSetAny_` on a 32-byte record, then
   `sceVideoOutConfigureOutputMode_(handle, 0, mode, NULL, 32, 0)`; its `colorimetry` byte is
-  `0xff` for any and 12 for BT.2020 PQ (shadPS4 `video_out.cpp`). The SDK's stub carries both
-  names. Whether the console exports them, and which value brings the output to 709 with HDR
-  On, is what probe `output-mode` shows. Firmware's own state codes are `0x5` (709), `0x2`
-  (RGB), `0xe` and `0xd` (BT.2020 PQ) in `notify ready-scanin … col:`.
+  `0xff` for any and 12 for BT.2020 PQ (shadPS4 `video_out.cpp`). The PS5's request is
+  `sceVideoOutConfigureOutput(handle, preset, options, 0, 0)`: `InitializeOutputOptions` fills
+  64 bytes whose first word is `0x00ff0000`, so its third byte looks like the same colorimetry.
+  `sceVideoOutGetOutputStatus` fills 48 bytes; the second word is 1 while the display is sent
+  SDR and 2 while it is sent HDR (SavageWindRecomp, measured in a title). Which request brings
+  the output to 709 with HDR On is what probe `output-mode` shows: it tries every colorimetry
+  through both and reads the status after each. Firmware's own state codes are `0x5` (709),
+  `0x2` (RGB), `0xe` and `0xd` (BT.2020 PQ) in `notify ready-scanin … col:`.
 - **Refresh:** a title that declares 120 Hz opens `VideoOut` at 119.88 (`ref:d`), and on a
   display that shows 3840x2160 only at 60 Hz the console then sends 1920x1080 (a player's
   projector, 2026-11-25; no log). The request that holds 59.94 is not known: the mode record's
   refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`), and probe `output-mode`
-  asks for both and lists the presets the output takes. The console's own **Enable 120 Hz
+  lists the presets the output takes. The console's own **Enable 120 Hz
   Output** switch, off, leaves the WSI its 59.94 Hz modes only.
 - **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
   and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
   RADV patch declares; the SDK's stub has neither, so `scripts/link-title.sh` adds them).
   ProsperoLight declares `attribute3` `0x40040`; this title's `0x80040` reads `VRR:TypeB` on
-  13.42, and system software 6.02 is said to refuse `0x80000` (PL CONFIGURATION). Probe `output-mode` unpegs and paces flips at 60, 90, 100 and 50 a second.
+  13.42, and system software 6.02 is said to refuse `0x80000` (PL CONFIGURATION).
 
   A stream unpegs after its first picture and pegs at its end; an output under 100 Hz stays
   fixed. Unpeg can answer `0x8029001c` while the output is still pegged: a peg clears that and
   a second unpeg counts.
-- **The two calls are imports** (no bundle). `sceKernelDlsym` answers a title `0x80020003` for
+- **The two calls are imports.** `sceKernelDlsym` answers a title `0x80020003` for
   every name (PS5_Vulkan HARDWARE_FINDINGS): libkernel alone may ask (shadPS4 `dynlib.cpp`).
   System software before 5.02 exports neither (Backport `firmware_db`). The title starts there
   all the same, and `Vrr::find` reads both addresses as missing: 0 (PL issue 82, a 4.50
   console) or libkernel's one trap for a missing import (Backport README). A weak import is no
   help: the loader leaves it empty where the function exists (kodi-ps5 `VideoOutInfo.cpp`).
-- **Flips on a released output** (ProsperoLight's RADV patch; no bundle): Mesa flips at the
+- **Flips on a released output** (ProsperoLight's RADV patch): Mesa flips at the
   next vblank, and a display that waits for a flip has none before its own refresh at 48 Hz,
   20.8 ms. Three link wraps (`scripts/link-title.sh`) reach Mesa's calls: `sceVideoOutOpen`
   keeps the WSI's handle, `sceVideoOutSubmitFlip` sends a flip 8.4 to 19.5 ms after the last
@@ -221,7 +225,7 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   none of which found the display waiting, peg it. Log: `variable refresh asked for`,
   `variable refresh off: <why>`, and at the end `variable refresh over: … the display waited
   for N …`. That count is the proof the display followed: an output held at 119.88 Hz never
-  waits.
+  waits. Shown on 14.42 with 0.3.1: `peg -> 0x00000000; 8869 flips, the display waited for 2716`.
 - **Videodec2:** title process only (payload contexts fail), `sceSysmoduleLoadModule(207)` first,
   memory type 12 in 16 KiB pages, a DPB at least the stream's references plus one (a six-deep
   one failed every picture `811d0302` against Intel VAAPI's nine references at 1440p; sized from
@@ -249,11 +253,23 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   snap-back; galloping and machine become an even vibration; an unknown mode turns the trigger
   off. The PS4's scePad refuses a light-bar colour with every channel under 13 (shadPS4
   `pad.cpp`), so a refused colour is sent again raised to 13. A refused call logs
-  `pad: slot N <call> refused: <code>`, then `accepted again`. scePad exports no call for the
-  player LEDs, the mic-mute LED or the mute button. The state's motion fields
+  `pad: slot N <call> refused: <code>`, then `accepted again`. The state's motion fields
   are read as the PS4's: acceleration in g and angular velocity in rad/s, +y up, so a pad
   lying flat reads `(0, 1, 0)`. Touches are up to two records, packed, each with the pad's own
   contact id, on a 1920 by 1080 surface. No bundle has read either.
+- **Player lights and mute** (not known for a title): scePad's state has no mute bit and no named
+  call for either light. The console's own shell lights the player number with
+  `scePadGetDeviceId`, then `scePadSetUserNumber(id, 1..4)`; probe `player-lights` tries it.
+  `scePadOutputReport(handle, id, data, len)` would carry a raw report with both lights; probe
+  `raw-report` tries it, last. `sceAudioInGetSilentState` on an open microphone port has bit
+  `0x4` while the user has it muted (psbox); probe `mute-button` watches it with the port unread,
+  then read. The client opens no microphone.
+- **Keyboard and mouse:** `sceSysmoduleLoadModule` 0x106 and 0xa9, then one handle per keyboard
+  port (0 to 3) and one merged mouse for the first signed-in user (OpenNOW, psbox,
+  ProsperoLight). A keyboard record is 96 bytes: the HID modifier byte and up to 16 HID usages
+  held; no record means nothing changed, and the console repeats no key, so `key_mouse.rs` does.
+  A mouse record is 40 bytes of movement since the last; one notch of the wheel is 1. Log:
+  `keyboard: library …`, `keyboard: port N of user …`, `mouse: user … on handle …`.
 - **AudioOut:** user 0xFF, MAIN port, 48 kHz, grains of 256..2048 frames in steps of 256,
   `sceAudioOutOutput` blocks one grain; S16 stereo and 8-channel are hardware-verified. The
   eight-channel format (2) orders FL FR FC LFE SL SR BL BR, the pairs the wire has the other
@@ -268,8 +284,9 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   48 kHz, 256 frames, beside the coils' port. ProsperoLight ships that call and OGBox records a
   voice heard from it; neither sets a level. `sceAudioOutGetPortState` fills 32 bytes: where the
   port plays (4 a pad's speaker, 1 the main output, which shadPS4 `audioout.cpp` mixes it into
-  when no pad takes it) and the speaker's volume of 127. Only a menu cue plays there: the
-  stream asks the host for no speaker lane. This title has not run with it.
+  when no pad takes it) and the speaker's volume of 127. A menu cue plays there, and in a stream
+  the sound a game sends the pad: 10 ms Opus frames, through core's `PadPlayout` on a thread of
+  its own, because the port blocks for a grain. Cues close their port before a stream.
 - **Names:** `sceNetPoolCreate`, `sceNetResolverCreate` and `sceNetResolverStartNtoa(rid, name,
   &addr, 0, 0, 0)` are the PS4's resolver; whether std's lookup answers in a title is not
   known. Probe `names` asks both.
