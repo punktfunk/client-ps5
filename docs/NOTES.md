@@ -267,7 +267,8 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   whether mute was pressed. The client opens no microphone.
 - **Keyboard and mouse:** `sceSysmoduleLoadModule` 0x106 and 0xa9, then one handle per keyboard
   port (0 to 3) and one merged mouse for the first signed-in user (OpenNOW, psbox,
-  ProsperoLight). A keyboard record is 96 bytes: the HID modifier byte and up to 16 HID usages
+  ProsperoLight). The loader fills a library's imports during that load, not at launch: an
+  address read before it is null, and calling it ended the app (14.42, 2026-12-27). A keyboard record is 96 bytes: the HID modifier byte and up to 16 HID usages
   held; no record means nothing changed, and the console repeats no key, so `key_mouse.rs` does.
   A mouse record is 40 bytes of movement since the last; one notch of the wheel is 1. Log:
   `keyboard: library …`, `keyboard: port N of user …`, `mouse: user … on handle …`.

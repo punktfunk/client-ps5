@@ -13,16 +13,45 @@ use crate::key_mouse::{Keys, Mouse};
 /// How often a port that is not open is tried again.
 const RESCAN: Duration = Duration::from_secs(3);
 
-/// Loads a system library and starts it. `false` leaves its devices out for this launch.
-fn bring_up(name: &str, module: u32, init: unsafe extern "C" fn() -> i32) -> bool {
+/// Loads a system library, then starts it. The console fills a title's imports from a library while
+/// it loads, so an address read before that is null: `imports` and `init` run after the load.
+/// `false` leaves the library's devices out for this launch.
+fn bring_up(name: &str, module: u32, imports: fn() -> [*const (); 4], init: fn() -> i32) -> bool {
     // SAFETY: a documented module id.
     let mut rc = unsafe { sceSysmoduleLoadModule(module) };
     if rc >= 0 {
-        // SAFETY: the loaded library's own init, which takes nothing.
-        rc = unsafe { init() };
+        // SAFETY: a live local. Volatile, because to the compiler no function is at address 0 and
+        // it would drop the check.
+        let addresses = unsafe { core::ptr::read_volatile(&imports()) };
+        // An import nobody provides is null, or the one function that ends the process.
+        if addresses.iter().any(|address| address.is_null()) || addresses[0] == addresses[1] {
+            tracing::info!("{name}: library loaded, imports missing: {addresses:?}");
+            return false;
+        }
+        rc = init();
     }
     tracing::info!("{name}: library {}", pf_ps5_sys::sce_error(rc));
     rc >= 0
+}
+
+/// The keyboard library's four calls, by address.
+fn keyboard_imports() -> [*const (); 4] {
+    [
+        sceKeyboardInit as *const (),
+        sceKeyboardOpen as *const (),
+        sceKeyboardRead as *const (),
+        sceKeyboardClose as *const (),
+    ]
+}
+
+/// The mouse library's four calls, by address.
+fn mouse_imports() -> [*const (); 4] {
+    [
+        sceMouseInit as *const (),
+        sceMouseOpen as *const (),
+        sceMouseRead as *const (),
+        sceMouseClose as *const (),
+    ]
 }
 
 pub(super) struct KeysAndMice {
@@ -38,8 +67,10 @@ pub(super) struct KeysAndMice {
 impl KeysAndMice {
     pub(super) fn new() -> Self {
         Self {
-            keyboard_library: bring_up("keyboard", KEYBOARD, sceKeyboardInit),
-            mouse_library: bring_up("mouse", MOUSE, sceMouseInit),
+            // SAFETY: the loaded library's own init, which takes nothing.
+            keyboard_library: bring_up("keyboard", KEYBOARD, keyboard_imports, || unsafe { sceKeyboardInit() }),
+            // SAFETY: as above.
+            mouse_library: bring_up("mouse", MOUSE, mouse_imports, || unsafe { sceMouseInit() }),
             user: USER_ID_INVALID,
             keyboards: Default::default(),
             mouse: None,
