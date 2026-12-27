@@ -41,7 +41,8 @@ and games.</sub>
 What it is built to do:
 
 - 3840×2160 at 59.94 or 119.88 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
-- HDR10 when the display shows HDR and the host sends it.
+- HDR10 when the display shows HDR and the host sends it. With the console's HDR on, the
+  television stays in HDR for the whole session, SDR streams included.
 - VRR: with VRR on in the console's settings, the display follows the stream's pictures. Where
   the console or the display keeps its fixed rate, the stream runs at that rate as before, and
   Punktfunk's log has a line that starts with `variable refresh off:`.

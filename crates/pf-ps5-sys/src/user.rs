@@ -25,7 +25,5 @@ impl Default for SceUserServiceLoginUserIdList {
 extern "C" {
     pub fn sceUserServiceInitialize(params: *const c_void) -> i32;
     pub fn sceUserServiceGetInitialUser(user_id: *mut i32) -> i32;
-    /// The player number the console gave a signed-in user, from 1.
-    pub fn sceUserServiceGetUserNumber(user_id: i32, number: *mut i32) -> i32;
     pub fn sceUserServiceGetLoginUserIdList(list: *mut SceUserServiceLoginUserIdList) -> i32;
 }

@@ -173,25 +173,6 @@ fixes that.
 3. Say whether a slow finger points finely enough, whether a fast swipe still crosses the
    screen, and what felt too slow or too fast.
 
-### F. SDR output, controller lights and the mute button (no host needed, 3 minutes)
-
-Turn HDR on in the console's settings and use a television that shows HDR.
-
-```sh
-task probe-deploy
-task probe-only -- output-mode mute-button player-lights raw-report
-```
-
-Launch **Punktfunk Probe** and hold the controller. In this order:
-
-1. A grey picture for up to 80 seconds. The television may go black for a moment several times.
-   Note when its HDR badge goes off or comes back.
-2. The light bar turns blue for 8 seconds, then green for 8. Press the mute button twice in each.
-3. The five player lights under the touchpad may step through players 1 to 4, a second each.
-4. For six seconds the outer and middle player lights and the mute button's light may turn on.
-
-Run `task probe-fetch` and send its last line, the log, and what lit up.
-
 ## Playing
 
 After a stream round passes, play as you would on any client.
@@ -231,12 +212,13 @@ again.
 
 ### The home screen shows no background, or the old one
 
-ShadowMountPlus copies a title's pictures to `/user/appmeta/PPSA99724/` when it first registers the
-title. A later deploy replaces them in `/data/homebrew` only. Upload `pic0.dds` and `pic1.dds` from
-`dist/PPSA99724/sce_sys/` to `/user/appmeta/PPSA99724/` over FTP, then restart the console.
+The console copies a title's pictures when the title loader first registers it, to
+`/user/app/PPSA99724/sce_sys/`, and notes in its database whether there is a background. A later
+deploy changes `/data/homebrew` only.
 
-Don't delete Punktfunk from the home screen for this. The console may delete its paired hosts and
-settings with it.
+To get the new pictures, close Punktfunk, delete it from the home screen and leave
+`/data/homebrew/PPSA99724` where it is. The loader registers it again at its next scan. The console
+deletes the paired hosts and the settings with the title, so pair again afterwards.
 
 ### `No bundle on the console yet` or `No probe.log on the console yet`
 

@@ -61,7 +61,8 @@ first two for six seconds.
 ## What works
 
 - 3840×2160 at 60 or 120 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
-- HDR10 when the TV shows HDR and the host sends it.
+- HDR10 when the TV shows HDR and the host sends it. With the console's HDR on, the
+  television stays in HDR for the whole session, SDR streams included.
 - VRR: with VRR on in the console's settings, the TV follows the stream's pictures. Where the
   console or the TV keeps its fixed rate, the stream runs at that rate as before, and the log
   has a line that starts with `variable refresh off:`.

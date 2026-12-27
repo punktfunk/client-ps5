@@ -104,14 +104,9 @@ const CHECKS: &[(&str, Check)] = &[
     ("display-hdr", display_hdr),
     ("hdr-scanout", hdr_scanout),
     ("fonts", fonts),
-    ("output-mode", output_mode),
     ("names", names),
     ("system-status", system_status),
     ("haptics", haptics),
-    ("mute-button", mute_button),
-    ("player-lights", player_lights),
-    // Last: the call's arguments are not certain, and a wrong one may end the process.
-    ("raw-report", raw_report),
 ];
 
 /// The check after [`CHECKS`], which writes a line for each decoder configuration it measures.
@@ -362,25 +357,6 @@ fn hdr_scanout(_: &Ctx) -> Result<Outcome> {
     Ok(Outcome::Skip("VideoOut is the console's".into()))
 }
 
-/// What the output does when asked for each colorimetry, then for a variable refresh: a grey
-/// picture for about a minute, the television changing mode under it. The kernel log's
-/// `video: port:HDMI …` and `VRR(peg:…)` lines and the television's own readout are the result.
-#[cfg(target_vendor = "sie")]
-fn output_mode(_: &Ctx) -> Result<Outcome> {
-    let mut steps = Vec::new();
-    let result = pf_ps5_sys::videoout::output_mode_probe(&mut |line| steps.push(line));
-    let steps = steps.join("; ");
-    match result {
-        Ok(()) => ok(steps),
-        Err(code) => bail!("{code:#010x}: {steps}"),
-    }
-}
-
-#[cfg(not(target_vendor = "sie"))]
-fn output_mode(_: &Ctx) -> Result<Outcome> {
-    Ok(Outcome::Skip("VideoOut is the console's".into()))
-}
-
 /// The name the resolver check looks up: reserved for examples, and it always resolves.
 #[cfg(target_vendor = "sie")]
 const LOOKUP: &str = "example.com";
@@ -428,11 +404,12 @@ fn system_status(_: &Ctx) -> Result<Outcome> {
     Ok(Outcome::Skip("the system service is the console's".into()))
 }
 
-/// Runs one of the pad's probes and reports its steps.
+/// The pad's voice coils through the vibration port: a tone on the left coil, then the right,
+/// then the motors' rumble. Hold the pad: which side buzzed, and in which order, is the result.
 #[cfg(target_vendor = "sie")]
-fn pad_steps(probe: impl FnOnce(&mut dyn FnMut(String)) -> Result<(), i32>) -> Result<Outcome> {
+fn haptics(_: &Ctx) -> Result<Outcome> {
     let mut steps = Vec::new();
-    let result = probe(&mut |line| steps.push(line));
+    let result = pf_ps5_sys::pad::haptics_probe(&mut |line| steps.push(line));
     let steps = steps.join("; ");
     match result {
         Ok(()) => ok(steps),
@@ -440,50 +417,9 @@ fn pad_steps(probe: impl FnOnce(&mut dyn FnMut(String)) -> Result<(), i32>) -> R
     }
 }
 
-/// The pad's voice coils through the vibration port: a tone on the left coil, then the right,
-/// then the motors' rumble. Hold the pad: which side buzzed, and in which order, is the result.
-#[cfg(target_vendor = "sie")]
-fn haptics(_: &Ctx) -> Result<Outcome> {
-    pad_steps(|log| pf_ps5_sys::pad::haptics_probe(log))
-}
-
-/// The pad's player lights through the user number. Look at the pad: which lit up is the result.
-#[cfg(target_vendor = "sie")]
-fn player_lights(_: &Ctx) -> Result<Outcome> {
-    pad_steps(|log| pf_ps5_sys::pad::player_lights_probe(log))
-}
-
-/// The player lights and the mute button's light through a raw report. Look at the pad.
-#[cfg(target_vendor = "sie")]
-fn raw_report(_: &Ctx) -> Result<Outcome> {
-    pad_steps(|log| pf_ps5_sys::pad::raw_report_probe(log))
-}
-
-/// Whether the console tells a title about the mute button. Press it twice while the pad's light
-/// bar is blue, and twice while it is green.
-#[cfg(target_vendor = "sie")]
-fn mute_button(_: &Ctx) -> Result<Outcome> {
-    pad_steps(|log| pf_ps5_sys::pad::mute_probe(log))
-}
-
 #[cfg(not(target_vendor = "sie"))]
 fn haptics(_: &Ctx) -> Result<Outcome> {
     Ok(Outcome::Skip("the pad's coils are the console's".into()))
-}
-
-#[cfg(not(target_vendor = "sie"))]
-fn player_lights(_: &Ctx) -> Result<Outcome> {
-    Ok(Outcome::Skip("the pad's lights are the console's".into()))
-}
-
-#[cfg(not(target_vendor = "sie"))]
-fn raw_report(_: &Ctx) -> Result<Outcome> {
-    Ok(Outcome::Skip("the pad's reports are the console's".into()))
-}
-
-#[cfg(not(target_vendor = "sie"))]
-fn mute_button(_: &Ctx) -> Result<Outcome> {
-    Ok(Outcome::Skip("the mute button is the console's".into()))
 }
 
 fn files(ctx: &Ctx) -> Result<Outcome> {

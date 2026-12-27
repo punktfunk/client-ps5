@@ -112,12 +112,6 @@ tasks:
     cmds:
       - python3 scripts/probe.py host {{.CLI_ARGS}}
 
-  probe-only:
-    desc: 'Make the probe run just the checks named, until the next probe-host: task probe-only -- CHECK…'
-    env: { TITLE_ID: '{{.PROBE_ID}}' }
-    cmds:
-      - python3 scripts/probe.py only {{.CLI_ARGS}}
-
   probe-bench:
     desc: Make the probe run the decoder benchmark alone, until the next probe-host
     env: { TITLE_ID: '{{.PROBE_ID}}' }

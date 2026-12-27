@@ -185,7 +185,7 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   `param.json`: `attribute` bit `0x20000000` with the console's HDR on sends HDR, menus and SDR
   streams included; without the bit HDR10 buffers are refused `0x80290003` (EVO-PLAYER-PS5
   `hdr-sdr-switching.md`, 13.60, console on "On When Supported"). Nothing a running title may
-  ask changes it (14.42, probe `output-mode`, watched on the TV's HDR badge):
+  ask changes it (14.42, 2026-12-27, watched on the TV's HDR badge):
   - `sceVideoOutConfigureOutput` options with any colorimetry 0 to 17: `0x80290001`.
   - `sceVideoOutConfigureOutputMode_(handle, 0, mode, NULL, 32, 16)`: colorimetry `0xff` and
     `0x0c` are the HDR output it has; `0x13` answers 0 and blacks the TV out for 2 s, and the TV
@@ -196,7 +196,7 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   display that shows 3840x2160 only at 60 Hz the console then sends 1920x1080 (a player's
   projector, 2026-11-25; no log). The request that holds 59.94 is not known: the mode record's
   refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`). Of presets 0 to 31 the
-  output takes 1 and 15 alone (14.42, probe `output-mode`). The console's own **Enable 120 Hz
+  output takes 1 and 15 alone (14.42). The console's own **Enable 120 Hz
   Output** switch, off, leaves the WSI its 59.94 Hz modes only.
 - **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
   and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
@@ -258,14 +258,13 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   are read as the PS4's: acceleration in g and angular velocity in rad/s, +y up, so a pad
   lying flat reads `(0, 1, 0)`. Touches are up to two records, packed, each with the pad's own
   contact id, on a 1920 by 1080 surface. No bundle has read either.
-- **Player lights and mute:** a title reaches neither light (14.42, probes `player-lights` and
-  `raw-report`). `scePadGetDeviceId` answers 0 with the id `0xffffffff`, and
+- **Player lights and mute:** a title reaches neither light (14.42, 2026-12-27). `scePadGetDeviceId` answers 0 with the id `0xffffffff`, and
   `scePadSetUserNumber`, which the console's own shell uses, then refuses 1 to 4 with
   `0xffffffff`. `scePadOutputReport` takes report ids `0x30` to `0x4f` and answers `0x80920101`,
   not permitted, for `0x31`. Don't try other ids: some are the pad's test commands.
   `sceAudioInGetSilentState` on an open microphone port has bit `0x4` while the user has it
-  muted (psbox); probe `mute-button` watches it with the port unread, then read. The client
-  opens no microphone.
+  muted (psbox). It stayed 0 for 8 s with the port unread and 8 s read, but nobody noted
+  whether mute was pressed. The client opens no microphone.
 - **Keyboard and mouse:** `sceSysmoduleLoadModule` 0x106 and 0xa9, then one handle per keyboard
   port (0 to 3) and one merged mouse for the first signed-in user (OpenNOW, psbox,
   ProsperoLight). A keyboard record is 96 bytes: the HID modifier byte and up to 16 HID usages

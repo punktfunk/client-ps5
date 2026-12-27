@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The probe title's files over FTP: probe.py host ADDRESS [PIN] | only CHECK… | bench | fetch.
+"""The probe title's files over FTP: probe.py host ADDRESS [PIN] | bench | fetch.
 
 `host` writes probe.json into the probe's folder so its network checks reach that host; the PIN
-pairs it on the first launch. `only` writes one that runs just the checks it names, and `bench`
-the decoder benchmark alone, until the next `host`. `fetch` copies probe.log to bundles/<TITLE_ID>/, one file per call
+pairs it on the first launch. `bench` writes one that runs the decoder benchmark alone, until
+the next `host`. `fetch` copies probe.log to bundles/<TITLE_ID>/, one file per call
 (each launch rewrites the log), and prints the benchmark's lines and the verdict.
 """
 import ftplib
@@ -17,7 +17,7 @@ import time
 sys.path.insert(0, os.path.dirname(__file__))
 import ps5ftp  # noqa: E402
 
-USAGE = "usage: probe.py host ADDRESS [PIN] | only CHECK… | bench | fetch"
+USAGE = "usage: probe.py host ADDRESS [PIN] | bench | fetch"
 
 
 def put_config(ftp: ftplib.FTP, remote: str, config: dict) -> None:
@@ -67,16 +67,12 @@ def fetch(ftp: ftplib.FTP, remote: str, title_id: str) -> None:
 def main() -> int:
     title_id = os.environ.get("TITLE_ID") or sys.exit("Set TITLE_ID (see .env.example).")
     args = sys.argv[1:]
-    named = (args[:1] == ["host"] and len(args) in (2, 3)) or (args[:1] == ["only"] and len(args) > 1)
-    if not (named or args in (["bench"], ["fetch"])):
+    if not ((args[:1] == ["host"] and len(args) in (2, 3)) or args in (["bench"], ["fetch"])):
         sys.exit(USAGE)
     ftp = ps5ftp.connect()
     remote = ps5ftp.title_dir(title_id)
     if args[0] == "host":
         put_host(ftp, remote, args[1:])
-    elif args[0] == "only":
-        put_config(ftp, remote, {"only": args[1:]})
-        print(f"The probe runs {', '.join(args[1:])} alone, until task probe-host.")
     elif args[0] == "bench":
         put_config(ftp, remote, {"only": ["vd2-bench"]})
         print("The probe runs the decoder benchmark alone, about two minutes a launch, until task probe-host.")

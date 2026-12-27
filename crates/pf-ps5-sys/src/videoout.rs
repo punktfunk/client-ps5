@@ -1,13 +1,11 @@
 //! libSceVideoOut beside Mesa's WSI: the display's HDR capability, read before the WSI opens the
-//! output for the process; a variable refresh of the output the WSI opened; and two probes. HDR10
+//! output for the process; a variable refresh of the output the WSI opened; and a probe. HDR10
 //! scan-out registers buffers in the HDR10 pixel format and flips solid PQ fills, so the 64 KiB
-//! tiling needs no swizzle. Output mode asks the output for each colorimetry it takes, under a grey
-//! SDR picture, and reads after each whether the display is still sent HDR.
+//! tiling needs no swizzle.
 
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 use crate::{kernel, sce_error, vrr};
 
@@ -19,25 +17,12 @@ const FORMAT_SDR: u64 = 0x8000_0000_0000_0000;
 /// A flip at the next vblank, and one at the next line.
 const FLIP_VSYNC: u32 = 1;
 const FLIP_HSYNC: u32 = 2;
-/// `sceVideoOutConfigureOutput` presets: the output's own mode, and 119.88 Hz.
+/// `sceVideoOutConfigureOutput`'s preset for the output's own mode.
 const REQUEST_DEFAULT: u32 = 1;
-const REQUEST_120_HZ: u32 = 15;
-/// Opaque mid grey in the SDR format.
-const GREY: u32 = 0xff80_8080;
-/// The flip and vblank status records' words, a count and its process time first (shadPS4
-/// `video_out.h`; Mesa's `wsi_common_videoout.c` reads the flip record's fourth).
+/// The vblank status record's words, a count and its process time first (shadPS4
+/// `video_out.h`).
 const STATUS_WORDS: usize = 16;
 const STATUS_PROCESS_TIME: usize = 1;
-const STATUS_FLIP_ARG: usize = 3;
-/// The mode record's colorimetry: the console's own choice, the PS4's BT.2020 PQ request, and
-/// the one other value firmware 13.42 takes on any output (`AnyPS5` issue 15134).
-const COLOR_ANY: u8 = 0xff;
-const COLOR_BT2020_PQ: u8 = 0x0c;
-const COLOR_0X13: u8 = 0x13;
-/// The mode record's 119.88 Hz, and the resolution value firmware takes it with.
-const MODE_119_88: (u64, u64) = (13, 0xffff_ffff_e1ff_ffff);
-/// The size firmware checks `sceVideoOutConfigureOutputMode_`'s last argument against.
-const CONFIGURE_OPTIONS_BYTES: u32 = 16;
 const WIDTH: u32 = 3840;
 const HEIGHT: u32 = 2160;
 const ALIGN: usize = 2 << 20;
@@ -49,21 +34,6 @@ const PROT_CPU_GPU_RW: i32 = 0x01 | 0x02 | 0x10 | 0x20;
 pub const CAPABILITY_BT2020_PQ: u64 = 0x80;
 /// Record sizes offered to the capability call, smallest first. shadPS4's record is one `u64`.
 const CAPABILITY_SIZES: [usize; 3] = [8, 16, 32];
-
-/// The output mode a title asks for (shadPS4 `video_out.cpp`): `0xff` in a field is "any".
-#[repr(C)]
-pub struct Mode {
-    pub size: u32,
-    pub encoding: u8,
-    pub range: u8,
-    pub colorimetry: u8,
-    pub depth: u8,
-    pub refresh_rate: u64,
-    pub resolution: u64,
-    pub reserved: [u8; 8],
-}
-
-const _: () = assert!(size_of::<Mode>() == 32);
 
 type VrrUnpeg = unsafe extern "C" fn(i32) -> i32;
 type VrrPeg = unsafe extern "C" fn(i32, u64, u64) -> i32;
@@ -117,20 +87,6 @@ impl Vrr {
     }
 }
 
-/// What the output sends the display.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct OutputStatus {
-    pub resolution: u32,
-    /// 1 SDR, 2 HDR.
-    pub dynamic_range: u32,
-    pub refresh_rate: u64,
-    pub flags: u64,
-    pub reserved: [u64; 3],
-}
-
-const _: () = assert!(size_of::<OutputStatus>() == 48);
-
 #[repr(C)]
 struct Buffer {
     data: *mut c_void,
@@ -150,17 +106,6 @@ extern "C" {
     fn sceAgcSuspendPoint() -> i32;
     fn sceVideoOutClose(handle: i32) -> i32;
     fn sceVideoOutSetFlipRate(handle: i32, rate: i32) -> i32;
-    fn sceVideoOutGetOutputStatus(handle: i32, status: *mut OutputStatus) -> i32;
-    /// The PS4's form of the same request: `any` fills the record, `configure` asks for it.
-    fn sceVideoOutModeSetAny_(mode: *mut Mode, size: u32);
-    fn sceVideoOutConfigureOutputMode_(
-        handle: i32,
-        reserved: u32,
-        mode: *const Mode,
-        options: *const c_void,
-        mode_size: u32,
-        options_size: u32,
-    ) -> i32;
     fn sceVideoOutConfigureOutput(
         handle: i32,
         request: u32,
@@ -190,15 +135,6 @@ extern "C" {
     ) -> i32;
     fn sceVideoOutWaitVblank(handle: i32) -> i32;
     fn sceVideoOutGetVblankStatus(handle: i32, status: *mut [u64; STATUS_WORDS]) -> i32;
-    fn sceVideoOutGetFlipStatus(handle: i32, status: *mut [u64; STATUS_WORDS]) -> i32;
-    /// Positive where the output takes `request`.
-    fn sceVideoOutIsOutputSupported(
-        handle: i32,
-        request: u32,
-        a: *const c_void,
-        b: *const c_void,
-        c: *const c_void,
-    ) -> i32;
     /// NID `kGVLc3htQE8`. The trailing `_` is the sized form, like `sceVideoOutModeSetAny_`:
     /// `size` is the caller's record, and a size it refuses fails `0x80290001`.
     fn sceVideoOutGetDeviceCapabilityInfo_(handle: i32, info: *mut u64, size: usize) -> i32;
@@ -524,150 +460,4 @@ fn flip_phases(handle: i32, log: &mut dyn FnMut(String)) -> Result<(), i32> {
         log(format!("phase {n} done flips={flip} failed={failed}"));
     }
     Ok(())
-}
-
-/// One line to the kernel log, where firmware's own lines about the output sit beside it.
-fn klog(line: &str) {
-    if let Ok(text) = std::ffi::CString::new(format!("punktfunk-ps5: output-mode: {line}\n")) {
-        // SAFETY: a NUL-terminated string that outlives the call.
-        unsafe { kernel::sceKernelDebugOutText(0, text.as_ptr()) };
-    }
-}
-
-/// Flips the two buffers at `fps` for `seconds`. Returns the spacing between the flips the
-/// output showed, by its own stamps: least, median and most.
-fn paced(handle: i32, fps: u32, seconds: u32, flip: &mut i64) -> Option<[u64; 3]> {
-    let period = Duration::from_nanos(1_000_000_000 / u64::from(fps));
-    let started = Instant::now();
-    let (mut shown, mut stamps) = (0, Vec::new());
-    for n in 0..fps * seconds {
-        if let Some(rest) = (period * n).checked_sub(started.elapsed()) {
-            std::thread::sleep(rest);
-        }
-        *flip += 1;
-        let mut status = [0_u64; STATUS_WORDS];
-        // SAFETY: buffer indices 0 and 1 are registered; `status` is the record's full size.
-        let read = unsafe {
-            sceVideoOutSubmitFlip(handle, (*flip & 1) as i32, FLIP_VSYNC, *flip);
-            sceVideoOutGetFlipStatus(handle, &mut status)
-        };
-        if read == 0 && status[STATUS_FLIP_ARG] != shown {
-            shown = status[STATUS_FLIP_ARG];
-            stamps.push(status[STATUS_PROCESS_TIME]);
-        }
-    }
-    let mut gaps: Vec<u64> = stamps.windows(2).map(|pair| pair[1].wrapping_sub(pair[0])).collect();
-    gaps.sort_unstable();
-    Some([*gaps.first()?, gaps[gaps.len() / 2], *gaps.last()?])
-}
-
-/// Opens `VideoOut` under a grey SDR picture and asks it for each colorimetry firmware takes. It
-/// reads after each whether the display is sent SDR or HDR. Each step also goes to the kernel
-/// log, beside firmware's own lines about the output. Returns the first failing call's code.
-pub fn output_mode_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
-    let mut say = |line: String| {
-        klog(&line);
-        log(line);
-    };
-    // SAFETY: a null parameter block is the default output; the handle is closed below.
-    let handle = unsafe { sceVideoOutOpen(USER_SYSTEM, 0, 0, core::ptr::null()) };
-    say(format!("open handle={handle:#010x}"));
-    if handle < 0 {
-        return Err(handle);
-    }
-    let result = output_modes(handle, &mut say);
-    let null = core::ptr::null();
-    // SAFETY: the default request takes no parameter blocks; the handle isn't used after the close.
-    let (restored, closed) = unsafe {
-        (
-            sceVideoOutConfigureOutput(handle, REQUEST_DEFAULT, null, null, null),
-            sceVideoOutClose(handle),
-        )
-    };
-    say(format!("restore -> {restored:#010x}; close -> {closed:#010x}"));
-    result
-}
-
-/// The output's dynamic range and refresh rate in one word each, or the call's code.
-fn output_state(handle: i32) -> String {
-    let mut status = OutputStatus::default();
-    // SAFETY: `status` is the record's full size.
-    match unsafe { sceVideoOutGetOutputStatus(handle, &mut status) } {
-        0 => format!(
-            "range {} refresh {} flags {:#x}",
-            status.dynamic_range, status.refresh_rate, status.flags
-        ),
-        code => format!("status {}", sce_error(code)),
-    }
-}
-
-fn output_modes(handle: i32, say: &mut dyn FnMut(String)) -> Result<(), i32> {
-    let words = two_buffers(say)?;
-    let null = core::ptr::null();
-    // SAFETY: plain calls on a live handle; the 119.88 Hz request takes no parameter blocks.
-    let supported = unsafe {
-        sceVideoOutSetFlipRate(handle, 0);
-        sceVideoOutIsOutputSupported(handle, REQUEST_120_HZ, null, null, null)
-    };
-    let request = if supported > 0 { REQUEST_120_HZ } else { REQUEST_DEFAULT };
-    // SAFETY: as above.
-    let configured = unsafe { sceVideoOutConfigureOutput(handle, request, null, null, null) };
-    say(format!(
-        "request {request} -> {configured:#010x}, {}",
-        output_state(handle)
-    ));
-    let rc = register(handle, words, FORMAT_SDR);
-    if rc != 0 {
-        say(format!("register sdr {WIDTH}x{HEIGHT} -> {rc:#010x}"));
-        return Err(rc);
-    }
-    fill(words, GREY);
-    let mut flip = 0_i64;
-    paced(handle, 60, 1, &mut flip);
-    say(format!("sdr buffers on screen, {}", output_state(handle)));
-
-    let steps = [
-        ("any", COLOR_ANY, None),
-        ("0x13", COLOR_0X13, None),
-        ("any", COLOR_ANY, None),
-        ("BT.2020 PQ", COLOR_BT2020_PQ, None),
-        ("0x13", COLOR_0X13, None),
-        ("0x13 at 119.88 Hz", COLOR_0X13, Some(MODE_119_88)),
-        ("any at 119.88 Hz", COLOR_ANY, Some(MODE_119_88)),
-        ("any", COLOR_ANY, None),
-    ];
-    for (name, colorimetry, rate) in steps {
-        let started = Instant::now();
-        let rc = configure_mode(handle, colorimetry, rate);
-        let (took, at_once) = (started.elapsed().as_millis(), output_state(handle));
-        let spacing = paced(handle, 120, 3, &mut flip);
-        say(format!(
-            "color {name} -> {rc:#010x} in {took} ms, {at_once}, 3 s later {}, flips {spacing:?} us apart",
-            output_state(handle)
-        ));
-    }
-    // SAFETY: as the first request.
-    let rc = unsafe { sceVideoOutConfigureOutput(handle, request, null, null, null) };
-    say(format!(
-        "request {request} again -> {rc:#010x}, {}",
-        output_state(handle)
-    ));
-    Ok(())
-}
-
-/// Asks for an output in `colorimetry`, at `rate`'s refresh and resolution or any.
-fn configure_mode(handle: i32, colorimetry: u8, rate: Option<(u64, u64)>) -> i32 {
-    let size = size_of::<Mode>() as u32;
-    // SAFETY: `mode` is a plain record the first call fills and the second reads; the options
-    // may be null.
-    unsafe {
-        let mut mode = core::mem::zeroed::<Mode>();
-        sceVideoOutModeSetAny_(&mut mode, size);
-        mode.colorimetry = colorimetry;
-        if let Some((refresh, resolution)) = rate {
-            (mode.refresh_rate, mode.resolution) = (refresh, resolution);
-        }
-        let null = core::ptr::null();
-        sceVideoOutConfigureOutputMode_(handle, 0, &mode, null, size, CONFIGURE_OPTIONS_BYTES)
-    }
 }
