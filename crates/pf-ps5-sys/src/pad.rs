@@ -209,28 +209,19 @@ pub fn player_lights_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
     Ok(())
 }
 
-/// A raw report that lights the outer and middle player lights and the mute button's, in the two
-/// forms the call may take, for three seconds each. What lit up is the other half of the result.
+/// Whether a title may send its pad a raw report. scePad takes ids 0x30 to 0x4f and 64 bytes at
+/// most, too short for a pad's own 0x31, so the pad drops what arrives.
 #[cfg(target_vendor = "sie")]
 pub fn raw_report_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
     let (_, pad) = first_pad(log)?;
-    // The pad's USB output report: its id, then which lights the report sets, then each light.
-    let mut report = [0_u8; 48];
-    report[0] = 0x02;
-    report[2] = 0x01 | 0x10;
-    report[9] = 1;
-    report[44] = 0b1_0101;
-    for (name, data) in [("payload", &report[1..]), ("whole report", &report[..])] {
-        // SAFETY: `data` is live for the call, which reads its length; then a sleep.
-        let rc = unsafe {
-            let rc = scePadOutputReport(pad, report[0], data.as_ptr().cast(), data.len());
-            crate::kernel::sceKernelUsleep(3_000_000);
-            rc
-        };
-        log(format!("raw report, {name} -> {rc:#010x}"));
-    }
-    // SAFETY: the pad this function opened, not used again.
-    unsafe { scePadClose(pad) };
+    let data = [0_u8; 48];
+    // SAFETY: `data` is live for the call, which reads its length; the pad is not used again.
+    let rc = unsafe {
+        let rc = scePadOutputReport(pad, 0x31, data.as_ptr().cast(), data.len());
+        scePadClose(pad);
+        rc
+    };
+    log(format!("raw report 0x31 -> {rc:#010x}"));
     Ok(())
 }
 
