@@ -212,12 +212,13 @@ again.
 
 ### The home screen shows no background, or the old one
 
-ShadowMountPlus copies a title's pictures to `/user/appmeta/PPSA99724/` when it first registers the
-title. A later deploy replaces them in `/data/homebrew` only. Upload `pic0.dds` and `pic1.dds` from
-`dist/PPSA99724/sce_sys/` to `/user/appmeta/PPSA99724/` over FTP, then restart the console.
+The console copies a title's pictures when the title loader first registers it, to
+`/user/app/PPSA99724/sce_sys/`, and notes in its database whether there is a background. A later
+deploy changes `/data/homebrew` only.
 
-Don't delete Punktfunk from the home screen for this. The console may delete its paired hosts and
-settings with it.
+To get the new pictures, close Punktfunk, delete it from the home screen and leave
+`/data/homebrew/PPSA99724` where it is. The loader registers it again at its next scan. The console
+deletes the paired hosts and the settings with the title, so pair again afterwards.
 
 ### `No bundle on the console yet` or `No probe.log on the console yet`
 

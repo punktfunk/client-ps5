@@ -11,6 +11,8 @@
 
 pub mod audio;
 pub mod kernel;
+pub mod keyboard;
+pub mod mouse;
 pub mod net;
 pub mod pad;
 pub mod shim;

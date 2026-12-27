@@ -61,18 +61,20 @@ first two for six seconds.
 ## What works
 
 - 3840×2160 at 60 or 120 Hz: H.264 and HEVC on the console's decoder, PyroWave on its GPU.
-- HDR10 when the TV shows HDR and the host sends it.
+- HDR10 when the TV shows HDR and the host sends it. With the console's HDR on, the
+  television stays in HDR for the whole session, SDR streams included.
 - VRR: with VRR on in the console's settings, the TV follows the stream's pictures. Where the
   console or the TV keeps its fixed rate, the stream runs at that rate as before, and the log
   has a line that starts with `variable refresh off:`.
   [Report a problem](#report-a-problem) says how to get the log.
 - DualSense rumble, haptics, adaptive triggers, light bar, touchpad and motion, one controller
-  per signed-in user. The menus tick on its speaker.
+  per signed-in user. The controller's speaker plays the sound a game sends it, and the menus'
+  ticks.
+- A USB or Bluetooth keyboard and mouse, connected to the console. They belong to the first
+  signed-in user.
+- Without a keyboard or mouse, from Quick actions: a keyboard that types into the host, and
+  controller mouse, which moves the host's pointer with the touchpad or with the whole controller.
 - Stereo, 5.1 and 7.1 sound.
-- From Quick actions: a keyboard that types into the host, and controller mouse, which moves
-  the host's pointer with the touchpad or with the whole controller.
-
-Not yet: a game's sound on the controller's speaker and a USB keyboard or mouse.
 
 HEVC at 3840×2160 and 120 Hz keeps up to about 60 Mbit/s on the console's decoder. Automatic
 bitrate stays under that by itself. PyroWave needs a fast wired link.

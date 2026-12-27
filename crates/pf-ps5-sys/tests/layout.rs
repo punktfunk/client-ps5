@@ -4,6 +4,8 @@
 use std::mem::{offset_of, size_of};
 
 use pf_ps5_sys::audio::GRAIN_FRAMES;
+use pf_ps5_sys::keyboard::SceKeyboardData;
+use pf_ps5_sys::mouse::{SceMouseData, SceMouseOpenParam};
 use pf_ps5_sys::net::SceNetEpollEvent;
 use pf_ps5_sys::pad::*;
 use pf_ps5_sys::user::SceUserServiceLoginUserIdList;
@@ -38,6 +40,20 @@ fn pad_feedback_structs() {
         offset_of!(ScePadTriggerEffectParam, command) + size_of::<ScePadTriggerEffectCommand>(),
         64
     );
+}
+
+#[test]
+fn keyboard_and_mouse_records() {
+    assert_eq!(size_of::<SceKeyboardData>(), 96);
+    assert_eq!(offset_of!(SceKeyboardData, connected), 0x10);
+    assert_eq!(offset_of!(SceKeyboardData, length), 0x14);
+    assert_eq!(offset_of!(SceKeyboardData, modifiers), 0x1c);
+    assert_eq!(offset_of!(SceKeyboardData, keys), 0x20);
+    assert_eq!(size_of::<SceMouseData>(), 40);
+    assert_eq!(offset_of!(SceMouseData, buttons), 0x0c);
+    assert_eq!(offset_of!(SceMouseData, x), 0x10);
+    assert_eq!(offset_of!(SceMouseData, wheel), 0x18);
+    assert_eq!(size_of::<SceMouseOpenParam>(), 8);
 }
 
 #[test]
