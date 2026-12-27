@@ -10,7 +10,7 @@
 # The link is PS5_Vulkan's radv_link_recipe (tools/radv-link.sh at the pinned revision): its CRT,
 # RADV linked whole, libc++, the SDK fork's platform layer, and the wraps and defsyms that bind
 # libc names the console gets wrong. This adds the client's own bindings (pf-ps5-sys `shim`) and
-# the stubs the SDK lacks: Videodec2's, the mouse's, and VideoOut's with the two VRR calls.
+# the stubs the SDK lacks: Videodec2's, the mouse's, the microphone's, and VideoOut's with the two VRR calls.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -46,6 +46,8 @@ stub libSceAgc "$vk/vendor/ps5/sdk/stubs/agc_canary_link_stub.c"
 stub libSceAgcDriver "$vk/vendor/ps5/sdk/stubs/agc_driver_canary_link_stub.c"
 stub libSceVideodec2 "$root/scripts/stubs/videodec2.c"
 stub libSceMouse "$root/scripts/stubs/mouse.c"
+# Only the probe opens the microphone, so only its title may name this module (--as-needed).
+stub libSceAudioIn "$root/scripts/stubs/audioin.c"
 # The SDK's names and two more. The converter takes one stub a module, the first with its name.
 {
     "$sdk/bin/llvm-nm" -D --defined-only "$sdk/target/lib/libSceVideoOut.so" | awk '{ print $NF }'
@@ -90,7 +92,7 @@ for s in stat fstat lstat readdir kevent; do renames+=("--redefine-sym=$s@FBSD_1
     "$work/obj/app_crt.o" "$work/obj/app_cpp_runtime.o" "$title" \
     "$work/stubs/libSceAgc.so" "$work/stubs/libSceAgcDriver.so" "$work/stubs/libSceVideodec2.so" \
     "$work/stubs/libSceVideoOut.so" "$work/stubs/libSceMouse.so" "${radv_link_inputs[@]}" \
-    --as-needed "$sdk"/target/lib/*.so
+    --as-needed "$work/stubs/libSceAudioIn.so" "$sdk"/target/lib/*.so
 
 # An import whose first definer (link order) is one of these stubs links and is null at run time.
 dead=$(
@@ -106,6 +108,7 @@ dead=$(
     --stub-dir "$sdk/target/lib" \
     --stub "$work/stubs/libSceAgc.so" --stub "$work/stubs/libSceAgcDriver.so" --stub "$work/stubs/libSceVideodec2.so" \
     --stub "$work/stubs/libSceVideoOut.so" --stub "$work/stubs/libSceMouse.so" \
+    --stub "$work/stubs/libSceAudioIn.so" \
     --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf
 
 app="$root/dist/$title_id"

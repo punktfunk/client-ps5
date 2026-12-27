@@ -183,7 +183,7 @@ impl Mouse {
     /// then lands where the pointer is.
     pub fn records(&mut self, records: &[SceMouseData], out: &mut Vec<KeyMouse>) {
         let mut moved = (0, 0);
-        let mut flush = |moved: &mut (i32, i32), out: &mut Vec<KeyMouse>| {
+        let flush = |moved: &mut (i32, i32), out: &mut Vec<KeyMouse>| {
             let by = std::mem::take(moved);
             if by != (0, 0) {
                 out.push(event(InputKind::MouseMove, 0, by, MOUSE_MOVE_COUNTS));

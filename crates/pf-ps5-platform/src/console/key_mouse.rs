@@ -15,11 +15,12 @@ const RESCAN: Duration = Duration::from_secs(3);
 
 /// Loads a system library and starts it. `false` leaves its devices out for this launch.
 fn bring_up(name: &str, module: u32, init: unsafe extern "C" fn() -> i32) -> bool {
-    // SAFETY: a documented module id, then the library's own init, which takes nothing.
-    let rc = match unsafe { sceSysmoduleLoadModule(module) } {
-        rc if rc < 0 => rc,
-        _ => unsafe { init() },
-    };
+    // SAFETY: a documented module id.
+    let mut rc = unsafe { sceSysmoduleLoadModule(module) };
+    if rc >= 0 {
+        // SAFETY: the loaded library's own init, which takes nothing.
+        rc = unsafe { init() };
+    }
     tracing::info!("{name}: library {}", pf_ps5_sys::sce_error(rc));
     rc >= 0
 }

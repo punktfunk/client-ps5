@@ -16,6 +16,9 @@ pub const FORMAT_FLOAT_STEREO: u32 = 4;
 pub const GRAIN_FRAMES: u32 = 256;
 pub const ERROR_ALREADY_INIT: i32 = 0x8026_000e_u32 as i32;
 
+/// A microphone port for a title's own use, beside the voice chat's.
+pub const PORT_IN_GENERAL: i32 = 1;
+
 /// What `sceAudioOutGetPortState` says of a port.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,4 +43,15 @@ extern "C" {
     pub fn sceAudioOutOutput(handle: i32, buf: *const c_void) -> i32;
     pub fn sceAudioOutClose(handle: i32) -> i32;
     pub fn sceAudioOutGetPortState(handle: i32, state: *mut SceAudioOutPortState) -> i32;
+}
+
+extern "C" {
+    pub fn sceAudioInInit() -> i32;
+    /// A handle, or a negative error.
+    pub fn sceAudioInOpen(user_id: i32, port_type: i32, index: i32, length: u32, rate: u32, format: u32) -> i32;
+    /// Blocks for one grain of the microphone and writes it to `buf`.
+    pub fn sceAudioInInput(handle: i32, buf: *mut c_void) -> i32;
+    /// Why the port hears nothing, in bits: 1 no microphone, 4 the user muted it.
+    pub fn sceAudioInGetSilentState(handle: i32) -> i32;
+    pub fn sceAudioInClose(handle: i32) -> i32;
 }

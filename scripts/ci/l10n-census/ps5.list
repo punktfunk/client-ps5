@@ -54,9 +54,8 @@ crates/pf-ps5-probe/src/lib.rs	VideoOut is the console's
 crates/pf-ps5-probe/src/lib.rs	{got}/{} received in {calls} calls ({:.1}/call), {per} ns per datagram
 crates/pf-ps5-probe/src/lib.rs	{how}: {frames} frames, {:.1} fps, {:.1} Mbit/s, codec 0x{:02x}, input sent
 crates/pf-ps5-probe/src/lib.rs	{n} threads available
+crates/pf-ps5-sys/src/pad.rs	{name}, {} ms: state {state:#x}
 crates/pf-ps5-sys/src/pad.rs	{} coil: {GRAINS} grains, {failed} refused
-crates/pf-ps5-sys/src/videoout.rs	119.88 Hz -> {configured:#010x}, unpeg -> {unpegged:#010x}
-crates/pf-ps5-sys/src/videoout.rs	119.88 Hz supported {supported}, configure -> {configured:#010x}
 crates/pf-ps5-vk/src/ui.rs	CPU raster {width}x{height}
 crates/pf-ps5-vk/src/ui.rs	CPU raster {width}x{height} (Skia on Vulkan: {why})
 crates/pf-ps5-vk/src/ui.rs	Skia on Vulkan {width}x{height}

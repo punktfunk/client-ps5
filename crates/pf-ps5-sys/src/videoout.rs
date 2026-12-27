@@ -1,8 +1,8 @@
 //! libSceVideoOut beside Mesa's WSI: the display's HDR capability, read before the WSI opens the
 //! output for the process; a variable refresh of the output the WSI opened; and two probes. HDR10
 //! scan-out registers buffers in the HDR10 pixel format and flips solid PQ fills, so the 64 KiB
-//! tiling needs no swizzle. Output mode asks the output for each colorimetry and for a variable
-//! refresh, under a grey SDR picture.
+//! tiling needs no swizzle. Output mode asks the output for each colorimetry under a grey SDR
+//! picture, and reads after each whether the display is still sent HDR.
 
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -30,16 +30,14 @@ const STATUS_WORDS: usize = 16;
 const STATUS_PROCESS_TIME: usize = 1;
 const STATUS_FLIP_ARG: usize = 3;
 /// Colorimetry values asked for in turn. Firmware's log names the output's own state `0x5`
-/// for 709 and `0xe` for BT.2020 PQ; shadPS4 has 12 for the PS4's BT.2020 PQ request.
-const COLORIMETRIES: core::ops::RangeInclusive<u8> = 0..=15;
-/// Flip rates paced under a variable refresh. 90 and 100 divide no 119.88 Hz grid.
-const PACES: [u32; 4] = [60, 90, 100, 50];
+/// for 709 and `0xe` for BT.2020 PQ; shadPS4 has 12 for the PS4's BT.2020 PQ request, and
+/// firmware counts 12 to 17 as HDR.
+const COLORIMETRIES: core::ops::RangeInclusive<u8> = 0..=17;
+/// The output options' first word: the byte that names the colorimetry, 0xff for any.
+const OPTIONS_COLORIMETRY_SHIFT: u32 = 16;
 /// `sceVideoOutConfigureOutput` presets asked about: 1 and 15 are known, the rest is the search
 /// for the one that holds the output at 59.94 Hz.
 const PRESETS: core::ops::RangeInclusive<u32> = 0..=31;
-/// The mode record's refresh rates (shadPS4 `video_out.h`).
-const REFRESH_59_94: u64 = 3;
-const REFRESH_119_88: u64 = 13;
 const WIDTH: u32 = 3840;
 const HEIGHT: u32 = 2160;
 const ALIGN: usize = 2 << 20;
@@ -67,8 +65,6 @@ pub struct Mode {
 
 const _: () = assert!(size_of::<Mode>() == 32);
 
-type ModeSetAny = unsafe extern "C" fn(*mut Mode, u32);
-type ConfigureOutputMode = unsafe extern "C" fn(i32, u32, *const Mode, *const c_void, u32, u32) -> i32;
 type VrrUnpeg = unsafe extern "C" fn(i32) -> i32;
 type VrrPeg = unsafe extern "C" fn(i32, u64, u64) -> i32;
 
@@ -121,6 +117,20 @@ impl Vrr {
     }
 }
 
+/// What the output sends the display.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OutputStatus {
+    pub resolution: u32,
+    /// 1 SDR, 2 HDR.
+    pub dynamic_range: u32,
+    pub refresh_rate: u64,
+    pub flags: u64,
+    pub reserved: [u64; 3],
+}
+
+const _: () = assert!(size_of::<OutputStatus>() == 48);
+
 #[repr(C)]
 struct Buffer {
     data: *mut c_void,
@@ -140,6 +150,19 @@ extern "C" {
     fn sceAgcSuspendPoint() -> i32;
     fn sceVideoOutClose(handle: i32) -> i32;
     fn sceVideoOutSetFlipRate(handle: i32, rate: i32) -> i32;
+    fn sceVideoOutGetOutputStatus(handle: i32, status: *mut OutputStatus) -> i32;
+    /// Fills the 64 bytes of options the two calls below take.
+    fn sceVideoOutInitializeOutputOptions(options: *mut [u32; 16]) -> i32;
+    /// The PS4's form of the same request: `any` fills the record, `configure` asks for it.
+    fn sceVideoOutModeSetAny_(mode: *mut Mode, size: u32);
+    fn sceVideoOutConfigureOutputMode_(
+        handle: i32,
+        reserved: u32,
+        mode: *const Mode,
+        options: *const c_void,
+        mode_size: u32,
+        options_size: u32,
+    ) -> i32;
     fn sceVideoOutConfigureOutput(
         handle: i32,
         request: u32,
@@ -540,11 +563,10 @@ fn paced(handle: i32, fps: u32, seconds: u32, flip: &mut i64) -> Option<[u64; 3]
     Some([*gaps.first()?, gaps[gaps.len() / 2], *gaps.last()?])
 }
 
-/// Opens `VideoOut` under a grey SDR picture, asks it for each colorimetry in turn, then
-/// unpegs the refresh and flips at rates a fixed 119.88 Hz can't show evenly. Each step goes
-/// to the kernel log as it happens: firmware's `video mode(…)`, `v-request` and
-/// `video: port:HDMI …` lines beside it say what the output did. Returns the first failing
-/// call's code.
+/// Opens `VideoOut` under a grey SDR picture and asks it for each colorimetry in turn, by the
+/// output options and by the PS4's mode record. After each accepted request it reads whether the
+/// display is sent SDR or HDR. Each step also goes to the kernel log, beside firmware's own
+/// lines about the output. Returns the first failing call's code.
 pub fn output_mode_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
     let mut say = |line: String| {
         klog(&line);
@@ -569,19 +591,33 @@ pub fn output_mode_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
     result
 }
 
+/// The output's dynamic range and refresh rate in one word each, or the call's code.
+fn output_state(handle: i32) -> String {
+    let mut status = OutputStatus::default();
+    // SAFETY: `status` is the record's full size.
+    match unsafe { sceVideoOutGetOutputStatus(handle, &mut status) } {
+        0 => format!(
+            "range {} refresh {} flags {:#x}",
+            status.dynamic_range, status.refresh_rate, status.flags
+        ),
+        code => format!("status {}", sce_error(code)),
+    }
+}
+
 fn output_modes(handle: i32, say: &mut dyn FnMut(String)) -> Result<(), i32> {
     let words = two_buffers(say)?;
     let null = core::ptr::null();
     // SAFETY: plain calls on a live handle; the 119.88 Hz request takes no parameter blocks.
-    let (supported, configured) = unsafe {
+    let supported = unsafe {
         sceVideoOutSetFlipRate(handle, 0);
-        (
-            sceVideoOutIsOutputSupported(handle, REQUEST_120_HZ, null, null, null),
-            sceVideoOutConfigureOutput(handle, REQUEST_120_HZ, null, null, null),
-        )
+        sceVideoOutIsOutputSupported(handle, REQUEST_120_HZ, null, null, null)
     };
+    let request = if supported > 0 { REQUEST_120_HZ } else { REQUEST_DEFAULT };
+    // SAFETY: as above.
+    let configured = unsafe { sceVideoOutConfigureOutput(handle, request, null, null, null) };
     say(format!(
-        "119.88 Hz supported {supported}, configure -> {configured:#010x}"
+        "request {request} -> {configured:#010x}, {}",
+        output_state(handle)
     ));
     // A question only: no preset is taken here, so the output stays as it is.
     let offered: Vec<String> = PRESETS
@@ -593,92 +629,62 @@ fn output_modes(handle: i32, say: &mut dyn FnMut(String)) -> Result<(), i32> {
         .collect();
     say(format!("presets the output takes: {}", offered.join(" ")));
     let rc = register(handle, words, FORMAT_SDR);
-    say(format!("register sdr {WIDTH}x{HEIGHT} -> {rc:#010x}"));
     if rc != 0 {
+        say(format!("register sdr {WIDTH}x{HEIGHT} -> {rc:#010x}"));
         return Err(rc);
     }
     fill(words, GREY);
     let mut flip = 0_i64;
-    paced(handle, 60, 2, &mut flip);
+    paced(handle, 60, 1, &mut flip);
+    say(format!("sdr buffers on screen, {}", output_state(handle)));
 
-    let module = kernel::module("libSceVideoOut.sprx");
-    say(match module {
-        Ok(handle) => format!("libSceVideoOut module {handle}"),
-        Err(code) => format!("libSceVideoOut module -> {code:#010x}"),
-    });
-    let Ok(module) = module else { return Ok(()) };
-
-    match (
-        kernel::export(module, c"sceVideoOutModeSetAny_"),
-        kernel::export(module, c"sceVideoOutConfigureOutputMode_"),
-    ) {
-        (Ok(any), Ok(configure)) => {
-            // SAFETY: both are the module's exports under their own names, with the PS4
-            // signatures the names carry.
-            let (any, configure) = unsafe {
-                (
-                    core::mem::transmute::<*mut c_void, ModeSetAny>(any),
-                    core::mem::transmute::<*mut c_void, ConfigureOutputMode>(configure),
-                )
-            };
-            let size = size_of::<Mode>() as u32;
-            // SAFETY: `mode` is written by the first call for `size` bytes and read by the second.
-            let ask = |colorimetry: Option<u8>, refresh: Option<u64>| unsafe {
-                let mut mode = core::mem::zeroed::<Mode>();
-                any(&mut mode, size);
-                if let Some(colorimetry) = colorimetry {
-                    mode.colorimetry = colorimetry;
-                }
-                if let Some(refresh) = refresh {
-                    mode.refresh_rate = refresh;
-                }
-                configure(handle, 0, &mode, null, size, 0)
-            };
-            for colorimetry in COLORIMETRIES {
-                let rc = ask(Some(colorimetry), None);
-                say(format!("colorimetry {colorimetry:#x} -> {rc:#010x}"));
-                if rc == 0 {
-                    paced(handle, 60, 2, &mut flip);
-                }
-            }
-            say(format!("colorimetry any -> {:#010x}", ask(None, None)));
-            // A display that shows 3840x2160 only at 60 Hz drops to 1920x1080 for 119.88:
-            // the 59.94 request is what would keep its resolution.
-            for (name, refresh) in [("59.94", REFRESH_59_94), ("119.88", REFRESH_119_88)] {
-                let rc = ask(None, Some(refresh));
-                say(format!("refresh {name} -> {rc:#010x}"));
-                if rc == 0 {
-                    paced(handle, 60, 2, &mut flip);
-                }
-            }
-            say(format!("refresh any -> {:#010x}", ask(None, None)));
-        }
-        (any, configure) => say(format!(
-            "mode request not exported: set-any {:#010x}, configure {:#010x}",
-            any.err().unwrap_or(0),
-            configure.err().unwrap_or(0)
-        )),
+    let mut options = [0_u32; 16];
+    // SAFETY: 64 writable bytes, the block's size.
+    let rc = unsafe { sceVideoOutInitializeOutputOptions(&mut options) };
+    say(format!("options -> {rc:#010x}, first words {:x?}", &options[..4]));
+    let any = options;
+    for colorimetry in COLORIMETRIES {
+        options[0] =
+            any[0] & !(0xff << OPTIONS_COLORIMETRY_SHIFT) | u32::from(colorimetry) << OPTIONS_COLORIMETRY_SHIFT;
+        let block = options.as_ptr().cast();
+        // SAFETY: a live handle, and the options block outlives both calls.
+        let (takes, rc) = unsafe {
+            let takes = sceVideoOutIsOutputSupported(handle, request, block, null, null);
+            let ask = takes > 0;
+            (
+                takes,
+                ask.then(|| sceVideoOutConfigureOutput(handle, request, block, null, null)),
+            )
+        };
+        let Some(rc) = rc else {
+            say(format!("options colorimetry {colorimetry:#x}: supported {takes:#x}"));
+            continue;
+        };
+        paced(handle, 60, if rc == 0 { 2 } else { 0 }, &mut flip);
+        say(format!(
+            "options colorimetry {colorimetry:#x}: supported {takes:#x}, configure {rc:#010x}, {}",
+            output_state(handle)
+        ));
     }
+    // SAFETY: as above, with the options as the console filled them.
+    let rc = unsafe { sceVideoOutConfigureOutput(handle, request, any.as_ptr().cast(), null, null) };
+    paced(handle, 60, 2, &mut flip);
+    say(format!("options any -> {rc:#010x}, {}", output_state(handle)));
 
-    match Vrr::find() {
-        Ok(calls) => {
-            // SAFETY: a plain call on a live handle.
-            let configured = unsafe { sceVideoOutConfigureOutput(handle, REQUEST_120_HZ, null, null, null) };
-            let unpegged = calls.unpeg(handle);
-            say(format!("119.88 Hz -> {configured:#010x}, unpeg -> {unpegged:#010x}"));
-            for fps in PACES {
-                say(format!(
-                    "unpegged {fps} fps: spacing {:?} us",
-                    paced(handle, fps, 3, &mut flip)
-                ));
-            }
-            say(format!("peg -> {:#010x}", calls.peg(handle)));
-            say(format!(
-                "pegged 90 fps: spacing {:?} us",
-                paced(handle, 90, 3, &mut flip)
-            ));
-        }
-        Err(code) => say(format!("vrr calls not exported: {code:#010x}")),
+    let size = size_of::<Mode>() as u32;
+    for colorimetry in COLORIMETRIES.chain([0xff]) {
+        // SAFETY: `mode` is a plain record the first call fills and the second reads.
+        let rc = unsafe {
+            let mut mode = core::mem::zeroed::<Mode>();
+            sceVideoOutModeSetAny_(&mut mode, size);
+            mode.colorimetry = colorimetry;
+            sceVideoOutConfigureOutputMode_(handle, 0, &mode, null, size, 0)
+        };
+        paced(handle, 60, if rc == 0 { 2 } else { 0 }, &mut flip);
+        say(format!(
+            "mode colorimetry {colorimetry:#x} -> {rc:#010x}, {}",
+            output_state(handle)
+        ));
     }
     Ok(())
 }

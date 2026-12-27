@@ -141,21 +141,18 @@ extern "C" {
     pub fn scePadSetTriggerEffect(handle: i32, param: *const ScePadTriggerEffectParam) -> i32;
     /// On, the state carries acceleration and angular velocity.
     pub fn scePadSetMotionSensorState(handle: i32, on: bool) -> i32;
+    /// Fills up to 16 bytes; the first word is the device's id.
+    pub fn scePadGetDeviceId(handle: i32, id: *mut [u32; 4]) -> i32;
+    /// Lights the player number, 1 to 4, on the device with that id.
+    pub fn scePadSetUserNumber(device_id: u32, number: i32) -> i32;
+    /// A raw output report to the pad.
+    pub fn scePadOutputReport(handle: i32, report_id: u8, data: *const c_void, len: usize) -> i32;
 }
 
-/// A 160 Hz tone on the first signed-in user's pad: its left coil, then its right, through the
-/// vibration port with the pad in haptics mode, then the motors' rumble in rumble mode. Every
-/// call's answer goes to `log`; what the hands feel is the other half of the result.
+/// The first signed-in user and their pad, opened for a probe.
 #[cfg(target_vendor = "sie")]
-pub fn haptics_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
-    use crate::audio::*;
+fn first_pad(log: &mut dyn FnMut(String)) -> Result<(i32, i32), i32> {
     use crate::user::*;
-    const RATE: u32 = 48_000;
-    const TONE_HZ: f32 = 160.0;
-    /// Half scale, for 0.6 s a side.
-    const LEVEL: f32 = 16_384.0;
-    const GRAINS: u32 = RATE * 6 / 10 / GRAIN_FRAMES;
-
     let mut list = SceUserServiceLoginUserIdList::default();
     // SAFETY: init calls with no arguments that outlive them, and a live 16-byte out-parameter.
     let (user_init, pad_init, listed) = unsafe {
@@ -177,6 +174,129 @@ pub fn haptics_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
     if pad < 0 {
         return Err(pad);
     }
+    Ok((user, pad))
+}
+
+/// The pad's player lights through the user number: a second each for 1 to 4, then the user's
+/// own again. What lit up is the other half of the result.
+#[cfg(target_vendor = "sie")]
+pub fn player_lights_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
+    let (user, pad) = first_pad(log)?;
+    let (mut id, mut own) = ([0_u32; 4], 0);
+    // SAFETY: a live handle and 16 writable bytes; a signed-in user and a live integer.
+    let (found, numbered) = unsafe {
+        (
+            scePadGetDeviceId(pad, &mut id),
+            crate::user::sceUserServiceGetUserNumber(user, &mut own),
+        )
+    };
+    log(format!(
+        "device id -> {found:#010x}, {id:x?}; user number -> {numbered:#010x}, {own}"
+    ));
+    if found == 0 {
+        for number in (1..=4).chain((numbered == 0).then_some(own)) {
+            // SAFETY: plain integers; then a sleep.
+            let rc = unsafe {
+                let rc = scePadSetUserNumber(id[0], number);
+                crate::kernel::sceKernelUsleep(1_000_000);
+                rc
+            };
+            log(format!("player number {number} -> {rc:#010x}"));
+        }
+    }
+    // SAFETY: the pad this function opened, not used again.
+    unsafe { scePadClose(pad) };
+    Ok(())
+}
+
+/// A raw report that lights the outer and middle player lights and the mute button's, in the two
+/// forms the call may take, for three seconds each. What lit up is the other half of the result.
+#[cfg(target_vendor = "sie")]
+pub fn raw_report_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
+    let (_, pad) = first_pad(log)?;
+    // The pad's USB output report: its id, then which lights the report sets, then each light.
+    let mut report = [0_u8; 48];
+    report[0] = 0x02;
+    report[2] = 0x01 | 0x10;
+    report[9] = 1;
+    report[44] = 0b1_0101;
+    for (name, data) in [("payload", &report[1..]), ("whole report", &report[..])] {
+        // SAFETY: `data` is live for the call, which reads its length; then a sleep.
+        let rc = unsafe {
+            let rc = scePadOutputReport(pad, report[0], data.as_ptr().cast(), data.len());
+            crate::kernel::sceKernelUsleep(3_000_000);
+            rc
+        };
+        log(format!("raw report, {name} -> {rc:#010x}"));
+    }
+    // SAFETY: the pad this function opened, not used again.
+    unsafe { scePadClose(pad) };
+    Ok(())
+}
+
+/// What the console says of the microphone while the mute button is pressed: eight seconds with
+/// the port open and unread under a blue light bar, then eight reading it under a green one.
+/// Every sample read is dropped.
+#[cfg(target_vendor = "sie")]
+pub fn mute_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
+    use crate::audio::*;
+    use std::time::{Duration, Instant};
+    const EACH: Duration = Duration::from_secs(8);
+    let (user, pad) = first_pad(log)?;
+    // SAFETY: an init with no arguments, then plain integers.
+    let (init, port) = unsafe {
+        (
+            sceAudioInInit(),
+            sceAudioInOpen(user, PORT_IN_GENERAL, 0, GRAIN_FRAMES, 48_000, FORMAT_S16_MONO),
+        )
+    };
+    log(format!("audio in init {init:#010x}, port -> {port:#010x}"));
+    if port < 0 {
+        return Err(port);
+    }
+    let mut grain = [0_i16; GRAIN_FRAMES as usize];
+    for (name, r, g, b) in [("unread", 0, 0, 255), ("read", 0, 255, 0)] {
+        let light = ScePadLightBarParam { r, g, b, reserved: 255 };
+        // SAFETY: a live handle and a local that outlives the call.
+        unsafe { scePadSetLightBar(pad, &light) };
+        let (began, mut last) = (Instant::now(), None);
+        while began.elapsed() < EACH {
+            // SAFETY: a live port; `grain` is one grain of its format; a sleep.
+            let state = unsafe {
+                if g == 0 {
+                    crate::kernel::sceKernelUsleep(20_000);
+                } else {
+                    sceAudioInInput(port, grain.as_mut_ptr().cast());
+                }
+                sceAudioInGetSilentState(port)
+            };
+            if last.replace(state) != Some(state) {
+                log(format!("{name}, {} ms: state {state:#x}", began.elapsed().as_millis()));
+            }
+        }
+    }
+    // SAFETY: the port and pad this function opened, not used again.
+    unsafe {
+        scePadResetLightBar(pad);
+        sceAudioInClose(port);
+        scePadClose(pad);
+    }
+    Ok(())
+}
+
+/// A 160 Hz tone on the first signed-in user's pad: its left coil, then its right, through the
+/// vibration port with the pad in haptics mode, then the motors' rumble in rumble mode. Every
+/// call's answer goes to `log`; what the hands feel is the other half of the result.
+#[cfg(target_vendor = "sie")]
+pub fn haptics_probe(log: &mut dyn FnMut(String)) -> Result<(), i32> {
+    use crate::audio::*;
+    const RATE: u32 = 48_000;
+    const TONE_HZ: f32 = 160.0;
+    /// Half scale, for 0.6 s a side.
+    const LEVEL: f32 = 16_384.0;
+    const GRAINS: u32 = RATE * 6 / 10 / GRAIN_FRAMES;
+
+    let (user, pad) = first_pad(log)?;
     // SAFETY: plain calls on the pad just opened; the port's arguments are integers.
     let (mode, audio_init, port) = unsafe {
         (
