@@ -193,6 +193,11 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`), and probe `output-mode`
   asks for both and lists the presets the output takes. The console's own **Enable 120 Hz
   Output** switch, off, leaves the WSI its 59.94 Hz modes only.
+- **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
+  and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
+  RADV patch declares; the SDK's stub has neither, so `scripts/link-title.sh` adds them).
+  ProsperoLight declares `attribute3` `0x40040`; this title's `0x80040` reads `VRR:TypeB` on
+  13.42, and system software 6.02 is said to refuse `0x80000` (PL CONFIGURATION). Probe `output-mode` unpegs and paces flips at 60, 90, 100 and 50 a second.
 
   A stream unpegs after its first picture and pegs at its end; an output under 100 Hz stays
   fixed. Unpeg can answer `0x8029001c` while the output is still pegged: a peg clears that and
@@ -217,133 +222,6 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   `variable refresh off: <why>`, and at the end `variable refresh over: … the display waited
   for N …`. That count is the proof the display followed: an output held at 119.88 Hz never
   waits.
-- **Videodec2:** HEVC needs the coded height in 32-row blocks (2176 for 2160); at 2160 every
-  picture fails `0x811d0302`. H.264 decodes at 2160, 4K60 at ~13.5 ms a frame.
-- **Socket buffers** stayed at FreeBSD's defaults, 9 KiB send and 41 KiB receive: core's 32 MiB
-  ask was refused whole. Probe `sockbuf` records the console's answers.
-- **UI layer:** the menu ran on the half-size CPU raster, ~200 ms a frame. Skia on Vulkan
-  refused the device's 1.4 version (fixed; lavapipe reproduced it), and the startup line now
-  names the path.
-- **Open:** `mdns` found no host in 4 s on any run, while the host answered over TCP.
-
-## Proven on the console (round 2, 2026-10-17)
-
-Same console and host, build 4a8d225. Evidence: probe log `probe-20261017-201422.log`, menu
-bundle `PPSA99724/1792279851`, kernel log `klog-20261017-round2.txt`.
-
-- **UI layer:** Skia on Vulkan draws the menu at ~100 fps, under 1 ms of CPU a frame.
-- **Socket buffers:** a 32 MiB `SO_RCVBUF` fails with ENOBUFS, 4 MiB and below are accepted, and
-  core's 32 MiB ask through the step-down wrap reads back 512 KiB both ways.
-  `kern.ipc.maxsockbuf` is not readable from a title.
-- **Videodec2:** H.264 at 4K120 decodes in 9-17 ms against an 8.3 ms period; the queue it
-  leaves is flushed every 2 s and core reads each flush as congestion, down to 2 Mbit/s. HEVC
-  at 4K60 decodes in 12-15 ms at 15-20 Mbit/s, with no plane-set misses.
-- **PyroWave** at 4K120 arrives at 499 Mbit/s with no loss; that rate was the client's own
-  ceiling (200 Mbit/s, under PyroWave's 0.5 bit/pixel floor), not the console's.
-- **mDNS:** binding UDP 5353 fails with EACCES, so mdns-sd's daemon has no socket.
-
-## Proven on the console (round 3, 2026-10-17)
-
-Same console and host, branch `fix/console-round-3`. Evidence: probe logs
-`probe-20261017-204235.log`, `-210124.log`, `-214202.log`, kernel log `klog-20261017-round2.txt`
-(sessions from 23:40 UTC on), ProsperoLight's `performance-last.json` from the same console.
-
-- **Socket buffers:** every accepted `SO_RCVBUF` reads back at most 512 KiB (4 MiB asks read
-  524288); 8 MiB and up fail with ENOBUFS.
-- **mDNS:** a PTR query from an ephemeral port with the unicast-response bit is answered by the
-  host's mdns-sd and finds it, while binding 5353 still fails.
-- **CPU masks:** a title thread starts on `0x1fff`; an eight-byte `cpuset_setaffinity` to
-  `0x1fc0` (off Videodec2's `0x3f`) takes and reads back.
-- **Videodec2 HEVC** with 4 slices and the title's threads off its CPUs: 6.1-8.1 ms a picture at
-  4K120 for 45-60 Mbit/s, ~11.5 ms at ~110 Mbit/s (it then keeps up with ~85 of 120 pictures);
-  ~13.5 ms at 4K60 for ~90 Mbit/s and ~17 ms at ~110. One slice and shared CPUs cost ~2x: 7.6 ms
-  at 4.5 Mbit/s and 12-17 ms at 13-29 Mbit/s.
-- **Plane copy** into device-local planes costs 0.1 ms once it is not waited inside the decode.
-- **PyroWave** at 4K120 tops out at ~790 Mbit/s on the wire (~637 of video): core paces at its
-  800 Mbit/s link floor, because this console's port facts are unknown to core.
-
-## Proven on the console (round 7, 2026-10-23)
-
-Same console, an HDR TV, a Windows host; build `2ec950e` with Mesa `c90ea0aab`. Evidence:
-bundles `PPSA99724/1792798151` (HEVC HDR, 4K60, 70 s) and `PPSA99724/1792803716` (PyroWave
-HDR, 4K120, 40 s, over Wi-Fi), with the host logs and the tester's report.
-
-- **119.88 Hz:** both sessions open a `3840x2160 @ 119880 mHz` HDR10 swapchain, within 25 ms of
-  the first picture. Title start to swapchain is 3.2-3.8 s, of which ~2.9 s is the host sending
-  nothing while its virtual display and encoder come up.
-- **HEVC HDR10:** Main10 PQ at 4K60 decodes in 9.48 ms mean, 15.3 ms max, with no decoder
-  errors and no flushes.
-- **Console HDR Off on an HDR TV:** Mesa still opens and flips the HDR10 swapchain; the TV shows
-  no HDR badge.
-- **AudioOut under a full link:** PyroWave at a fixed 611 Mbit/s over Wi-Fi (Automatic bitrate
-  off) logged 25 underruns in 40 s while the ring grew to 65 ms, 24 of them in the first 15 s.
-  The HEVC run at ~50 Mbit/s logged none.
-
-## Proven on the console (round 9, 2026-11-23)
-
-Same console, HDR TV and host, wired; the probe built from tag `v0.1.2` with Mesa `c90ea0aab`.
-Evidence: probe logs `wired-hdr-on-probe-1.log`, `-2.log`, `wired-hdr-off-probe-1.log`, `-2.log`
-and kernel log `round9-klog-redacted.txt`, with the tester's report.
-
-- **Display HDR:** `sceVideoOutGetDeviceCapabilityInfo_` answers at an 8-byte record. The word
-  is `0x181` with the console's HDR On and `0x101` with it Off, twice each: bit `0x80` follows
-  the setting.
-- **The output's colour is firmware's choice.** `VideoOut` opens with the request
-  `video mode(res:21ffffff ref:d col:ff …)`, colorimetry "any", and firmware answers
-  `v-request auto …: hdmi:vrr hdr` with HDR On and `… sdr` with it Off. With HDR On the output
-  is `YCC2100_PQ` from the title's launch to its end, the SDR menu included (round 8's kernel
-  log, PPSA99724); HDR10 buffers register and flip either way.
-- **The refresh is pegged** until a stream releases it (Variable refresh, below). Firmware logs `119.88Hz request is converted to VRR 119.88Hz` and
-  `VRR(peg:120 range:48 - 120) capable(… range 40 - 165)`: the link runs VRR, held at 120 Hz.
-- **Exit:** after `sceSystemServiceLoadExec("exit")` the shell spawns the title's id once more
-  and that process ends on signal 12, logged as `CRASH KILL_END`. PPSA99303 ends the same way
-  in round 8's log: it is how this exit looks.
-
-## Console facts the code relies on (sourced, not yet proven)
-
-Sources: ProsperoLight (PL), PS5_Vulkan (VK), PS5_VulkanTemplate (TPL), the payload SDK (SDK),
-OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's research.
-
-- **Exit:** `exit()` and returning from `main` are recorded as crashes. The only clean end is
-  `sceSystemServiceLoadExec("exit", NULL)` then sleeping until the shell ends the process
-  (TPL platform-contracts, PL main.cpp, VK DEPLOYMENT).
-- **Splash:** `sceSystemServiceHideSplashScreen` before the first present (TPL, VK).
-- **RADV entry:** no loader; `vk_icdGetInstanceProcAddr` from the archive (VK radv_smoke.c).
-  One display "PS5 VideoOut", modes largest first with each 119.88 Hz mode before its 59.94 Hz
-  one; 119.88 only when `param.json` `attribute3` declares HFR (0x40; VK/TPL ship 0x80040).
-- **HDR10 scan-out:** VideoOut registers 3840x2160 buffers in format `0x8100070422000000`
-  (R10G10B10A2, red low, BT.2020 PQ) only when `param.json` `attribute` carries `0x20000000`;
-  without it `sceVideoOutRegisterBuffers2` returns `80290003` where the SDR format registers the
-  same buffers, and `0x02000000` or `0x40000000` alone don't lift it. With it, 3839 vsync flips
-  at 120 Hz, none failed; the TV shows its HDR badge and the fills in order (red first, so red
-  sits in the low bits). Title process only: a payload gets no direct memory (`80020023`).
-  (PPSA99725 probe-20261022-235054, -235719, -235800, -235850, -235909.) Through the Mesa fork
-  (`KrisEnigma/PS5_Mesa` `hdr10`): a Windows host's 10-bit BT.2020 PQ PyroWave at 1440p120
-  switches the swapchain to HDR10 on its first picture, 8941 pictures in 90 s, and the TV shows
-  the desktop in HDR at its usual colours (bundle 1792728081). An HDR game's in-game calibration
-  reads correct through it (Kris, 2026-10-23, by eye); 300 s of play, 25165 pictures, decode to
-  present p50 4.1 ms, none dropped (bundle 1792728541).
-- **Display HDR:** `sceVideoOutGetDeviceCapabilityInfo_` (NID `kGVLc3htQE8`) takes the record's
-  size as a third argument and fills a `u64` whose `0x80` bit is BT.2020 PQ (shadPS4
-  `video_out.h`). Without the size it fails `0x80290001` (round 8); round 9 proves the rest. The
-  client asks for HDR only with the bit set, or when the call fails.
-- **Output mode:** the PS4's request is `sceVideoOutModeSetAny_` on a 32-byte record, then
-  `sceVideoOutConfigureOutputMode_(handle, 0, mode, NULL, 32, 0)`; its `colorimetry` byte is
-  `0xff` for any and 12 for BT.2020 PQ (shadPS4 `video_out.cpp`). The SDK's stub carries both
-  names. Whether the console exports them, and which value brings the output to 709 with HDR
-  On, is what probe `output-mode` shows. Firmware's own state codes are `0x5` (709), `0x2`
-  (RGB), `0xe` and `0xd` (BT.2020 PQ) in `notify ready-scanin … col:`.
-- **Refresh:** a title that declares 120 Hz opens `VideoOut` at 119.88 (`ref:d`), and on a
-  display that shows 3840x2160 only at 60 Hz the console then sends 1920x1080 (a player's
-  projector, 2026-11-25; no log). The request that holds 59.94 is not known: the mode record's
-  refresh field is 3 for it and 13 for 119.88 (shadPS4 `video_out.h`), and probe `output-mode`
-  asks for both and lists the presets the output takes. The console's own **Enable 120 Hz
-  Output** switch, off, leaves the WSI its 59.94 Hz modes only.
-- **Variable refresh:** `sceVideoOutVrrUnpegFromFixedRate(handle)` lets flips set the refresh
-  and `sceVideoOutVrrPegToFixedRate(handle, 0, 0)` holds it again (the names ProsperoLight's
-  RADV patch declares; the SDK's stub has neither, so `scripts/link-title.sh` adds them).
-  ProsperoLight declares `attribute3` `0x40040`; this title's `0x80040` reads `VRR:TypeB` on
-  13.42, and system software 6.02 is said to refuse `0x80000` (PL CONFIGURATION). Probe `output-mode` unpegs and paces flips at 60, 90, 100 and 50 a second.
 - **Videodec2:** title process only (payload contexts fail), `sceSysmoduleLoadModule(207)` first,
   memory type 12 in 16 KiB pages, a DPB at least the stream's references plus one (a six-deep
   one failed every picture `811d0302` against Intel VAAPI's nine references at 1440p; sized from
