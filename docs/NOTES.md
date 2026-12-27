@@ -257,13 +257,14 @@ OpenNOW-PS5 (ONW). Section numbers refer to the extraction kept with the plan's 
   are read as the PS4's: acceleration in g and angular velocity in rad/s, +y up, so a pad
   lying flat reads `(0, 1, 0)`. Touches are up to two records, packed, each with the pad's own
   contact id, on a 1920 by 1080 surface. No bundle has read either.
-- **Player lights and mute** (not known for a title): scePad's state has no mute bit and no named
-  call for either light. The console's own shell lights the player number with
-  `scePadGetDeviceId`, then `scePadSetUserNumber(id, 1..4)`; probe `player-lights` tries it.
-  `scePadOutputReport(handle, id, data, len)` would carry a raw report with both lights; probe
-  `raw-report` tries it, last. `sceAudioInGetSilentState` on an open microphone port has bit
-  `0x4` while the user has it muted (psbox); probe `mute-button` watches it with the port unread,
-  then read. The client opens no microphone.
+- **Player lights and mute:** a title reaches neither light (14.42, probes `player-lights` and
+  `raw-report`). `scePadGetDeviceId` answers 0 with the id `0xffffffff`, and
+  `scePadSetUserNumber`, which the console's own shell uses, then refuses 1 to 4 with
+  `0xffffffff`. `scePadOutputReport` takes report ids `0x30` to `0x4f` and answers `0x80920101`,
+  not permitted, for `0x31`. Don't try other ids: some are the pad's test commands.
+  `sceAudioInGetSilentState` on an open microphone port has bit `0x4` while the user has it
+  muted (psbox); probe `mute-button` watches it with the port unread, then read. The client
+  opens no microphone.
 - **Keyboard and mouse:** `sceSysmoduleLoadModule` 0x106 and 0xa9, then one handle per keyboard
   port (0 to 3) and one merged mouse for the first signed-in user (OpenNOW, psbox,
   ProsperoLight). A keyboard record is 96 bytes: the HID modifier byte and up to 16 HID usages
