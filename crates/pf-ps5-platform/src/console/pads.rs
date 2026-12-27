@@ -1,11 +1,14 @@
 //! Pads through `UserService` and `scePad`: one handle per signed-in user, re-scanned once a second.
+//! The first user's keyboards and mice come with them.
 
 use std::time::{Duration, Instant};
 
-use pf_console_app::platform::{PadFeedback, PadSample, Pads};
+use pf_console_app::platform::{KeyMouse, PadFeedback, PadSample, Pads};
 use pf_console_app::services::store::Settings;
 use pf_ps5_sys::pad::*;
 use pf_ps5_sys::user::*;
+
+use super::key_mouse::KeysAndMice;
 
 const RESCAN: Duration = Duration::from_secs(1);
 
@@ -47,6 +50,7 @@ impl Open {
 pub struct Ps5Pads {
     slots: [Option<Open>; 4],
     scanned: Option<Instant>,
+    keys_and_mice: KeysAndMice,
 }
 
 impl Ps5Pads {
@@ -63,6 +67,7 @@ impl Ps5Pads {
         Ok(Self {
             slots: Default::default(),
             scanned: None,
+            keys_and_mice: KeysAndMice::new(),
         })
     }
 
@@ -196,6 +201,11 @@ impl Pads for Ps5Pads {
                 }
             }
         }
+    }
+
+    fn keys(&mut self, out: &mut Vec<KeyMouse>) {
+        let user = self.slots.iter().flatten().map(|open| open.user).next();
+        self.keys_and_mice.poll(user.unwrap_or(USER_ID_INVALID), out);
     }
 
     /// Puts every pad on its motors. A menu cue plays on the coils, and a pad the console refused

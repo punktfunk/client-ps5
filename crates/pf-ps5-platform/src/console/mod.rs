@@ -1,6 +1,7 @@
 //! The console's implementations, assembled into one [`Platform`].
 
 mod audio;
+mod key_mouse;
 mod klog;
 mod lifecycle;
 mod pads;
