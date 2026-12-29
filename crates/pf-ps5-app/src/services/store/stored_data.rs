@@ -347,7 +347,8 @@ fn a_load_stamps_the_version_and_changes_nothing_else() {
     assert_eq!(folder.text("settings.json"), stamped(SAVED));
 }
 
-/// Saving a v0.2.0 document keeps every key and value it held. It gains the interface size.
+/// Saving a v0.2.0 document keeps every key and value it held. It gains the interface
+/// size and the menu's sound font.
 #[test]
 fn a_v0_2_0_document_saves_back_whole() {
     let folder = folder();
@@ -357,6 +358,7 @@ fn a_v0_2_0_document_saves_back_whole() {
         let written: serde_json::Value = serde_json::from_str(&folder.text("settings.json")).unwrap();
         let mut expected: serde_json::Value = serde_json::from_str(&stamped(fixture)).unwrap();
         expected["settings"]["ui_scale_pct"] = 100.into();
+        expected["settings"]["menu_sounds"] = "original".into();
         assert_eq!(written, expected);
     }
 }
