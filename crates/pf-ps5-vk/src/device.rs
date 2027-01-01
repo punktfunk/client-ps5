@@ -233,6 +233,7 @@ impl GpuDevice {
             d3d11_p010: false,
             d3d11_present: false,
             d3d11_fence: false,
+            d3d11_upscale: None,
             adapter_luid: None,
             queue_lock: std::sync::Arc::new(QueueLock::new()),
             // Nothing takes it: this device has one queue, and no Vulkan Video decoder submits to it.
